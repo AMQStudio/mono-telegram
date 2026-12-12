@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "id": "telegram",
+  "canonical_name": "Telegram",
+  "fallback": ["requested", "en", "canonical_name"],
+  "locales": {
+    "en": {
+      "display_name": "Telegram",
+      "summary": "Talk with your agent in Telegram private chats and groups.",
+      "description": "Lets people reach the agent where they already chat: send and receive messages, reactions, polls, media and stickers, with typing indicators and inline approvals.",
+      "setup_guidance": "Create a bot with BotFather, then set TELEGRAM_BOT_TOKEN for the Gateway preset. Add the bot to groups where you want it to participate.",
+      "permissions": "The bot can only see messages in chats it is added to and acts with the permissions Telegram grants bots in those chats. Approvals from people are recorded on the linked actor identity.",
+      "labels": {
+        "chat.speak": "Send Messages",
+        "chat.react": "React to Messages",
+        "chat.delete": "Delete Messages",
+        "chat.edit": "Edit Messages",
+        "chat.mark_read": "Mark as Read",
+        "chat.send_media": "Send Media",
+        "chat.send_poll": "Send Polls",
+        "chat.send_sticker": "Send Stickers",
+        "chat.typing": "Typing Indicator"
+      }
+    },
+    "id": {
+      "display_name": "Telegram",
+      "summary": "Ngobrol dengan agen Anda di chat pribadi dan grup Telegram.",
+      "description": "Membiarkan orang menjangkau agen di aplikasi chat yang sudah mereka pakai: mengirim dan menerima pesan, reaksi, polling, media dan stiker, dengan indikator mengetik dan persetujuan inline.",
+      "setup_guidance": "Buat bot dengan BotFather, lalu atur TELEGRAM_BOT_TOKEN untuk preset Gateway. Tambahkan bot ke grup tempat Anda ingin bot ikut serta.",
+      "permissions": "Bot hanya dapat melihat pesan di chat tempat bot ditambahkan dan bertindak sesuai izin yang diberikan Telegram kepada bot di chat tersebut. Persetujuan dari orang dicatat pada identitas aktor yang terhubung.",
+      "labels": {
+        "chat.speak": "Kirim Pesan",
+        "chat.react": "Bereaksi pada Pesan",
+        "chat.delete": "Hapus Pesan",
+        "chat.edit": "Edit Pesan",
+        "chat.mark_read": "Tandai Sudah Dibaca",
+        "chat.send_media": "Kirim Media",
+        "chat.send_poll": "Kirim Polling",
+        "chat.send_sticker": "Kirim Stiker",
+        "chat.typing": "Indikator Mengetik"
+      }
+    }
+  },
+  "technical": {
+    "binary": "body-telegram",
+    "waist2": "monoagens.body.v1",
+    "protocol_version": "1.0",
+    "capabilities": ["chat.speak", "chat.send_buttons", "chat.react", "chat.typing", "chat.send_media", "chat.send_sticker", "chat.send_poll", "chat.edit", "chat.delete"]
+  }
+}
