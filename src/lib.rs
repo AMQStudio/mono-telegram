@@ -51,6 +51,39 @@ pub use types::{
 /// Default Waist-2 body identifier for `body-telegram`.
 pub const DEFAULT_BODY_ID: &str = "body-telegram";
 
+/// Resolves a Telegram sender to a Waist-2 [`ActorId`], honoring `raw_map` entries formatted
+/// as `username=actor_id,...` (case-insensitive, leading `@` optional) before falling back to
+/// `tg:user:<numeric_id>`.
+fn resolve_tg_user_actor_with_map(user: &TgUser, raw_map: Option<&str>) -> ActorId {
+    if let (Some(username), Some(map_str)) = (user.username.as_deref(), raw_map) {
+        let normalized_username = username.trim().trim_start_matches('@');
+        if !normalized_username.is_empty() {
+            for entry in map_str.split([',', ';']) {
+                let Some((k, v)) = entry.split_once('=') else {
+                    continue;
+                };
+                let key = k.trim().trim_start_matches('@');
+                let actor = v.trim();
+                if !key.is_empty()
+                    && !actor.is_empty()
+                    && key.eq_ignore_ascii_case(normalized_username)
+                {
+                    return ActorId::new(actor.to_owned());
+                }
+            }
+        }
+    }
+    format_user_actor(user.id)
+}
+
+/// Resolves a Telegram sender to a Waist-2 [`ActorId`], honoring optional
+/// `MONOAGENS_TG_USERNAME_ACTORS` (`username=actor_id,...`, case-insensitive, `@` optional)
+/// before falling back to `tg:user:<numeric_id>`.
+fn resolve_tg_user_actor(user: &TgUser) -> ActorId {
+    let raw_map = std::env::var("MONOAGENS_TG_USERNAME_ACTORS").ok();
+    resolve_tg_user_actor_with_map(user, raw_map.as_deref())
+}
+
 /// Callback data prefix used for generic native `approval.prompt` inline buttons.
 pub const APPROVAL_CALLBACK_PREFIX: &str = "monoagens:approval:";
 
@@ -365,7 +398,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
         if let Ok(admins) = self.transport.get_chat_administrators(chat_id) {
             let entry = self.group_members.entry(chat_id).or_default();
             for member in admins {
-                entry.insert(format_user_actor(member.user.id));
+                entry.insert(resolve_tg_user_actor(&member.user));
             }
         }
     }
@@ -503,7 +536,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
 
         let place = format_telegram_place(&msg.chat, msg.message_thread_id);
         let actor = if let Some(ref user) = msg.from {
-            format_user_actor(user.id)
+            resolve_tg_user_actor(user)
         } else if let Some(ref sender_chat) = msg.sender_chat {
             ActorId::new(format!("tg:chat:{}", sender_chat.id))
         } else {
@@ -515,17 +548,17 @@ impl<T: TelegramTransport> TelegramBody<T> {
             if let Some(ref reply) = msg.reply_to_message
                 && let Some(ref reply_user) = reply.from
             {
-                self.record_group_member(msg.chat.id, format_user_actor(reply_user.id));
+                self.record_group_member(msg.chat.id, resolve_tg_user_actor(reply_user));
             }
             if let Some(ref joined) = msg.new_chat_members {
                 for u in joined {
-                    self.record_group_member(msg.chat.id, format_user_actor(u.id));
+                    self.record_group_member(msg.chat.id, resolve_tg_user_actor(u));
                 }
             }
             if let Some(ref left) = msg.left_chat_member
                 && let Some(set) = self.group_members.get_mut(&msg.chat.id)
             {
-                set.remove(&format_user_actor(left.id));
+                set.remove(&resolve_tg_user_actor(left));
             }
         }
 
@@ -825,7 +858,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
             } else {
                 current_unix_ms()
             };
-            let resolver = format_user_actor(cq.from.id);
+            let resolver = resolve_tg_user_actor(&cq.from);
             let headers =
                 Waist2Headers::new(self.next_idempotency_key(&format!("approval-cb-{update_id}")));
             let params = ApprovalResolveParams {
@@ -859,7 +892,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
             return Ok(None);
         }
 
-        let actor = format_user_actor(cq.from.id);
+        let actor = resolve_tg_user_actor(&cq.from);
         let (place, audience, message_id, ts_ms) = if let Some(ref msg) = cq.message {
             let p = format_telegram_place(&msg.chat, msg.message_thread_id);
             let aud = self.build_audience(&msg.chat, &actor);
@@ -916,7 +949,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
         }
 
         let actor = if let Some(ref user) = mr.user {
-            format_user_actor(user.id)
+            resolve_tg_user_actor(user)
         } else if let Some(ref chat) = mr.actor_chat {
             ActorId::new(format!("tg:chat:{}", chat.id))
         } else {
@@ -2505,4 +2538,65 @@ pub fn extract_receipt_pids(receipt: &Receipt) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_tg_user_actor_honors_username_map_and_falls_back() {
+        let map = Some("arabkotatahu=tg:user:6350632215, @herinnskuy = tg:user:herinnskuy ");
+        let akbar = TgUser {
+            id: 99887766,
+            is_bot: false,
+            first_name: "Akbar".to_owned(),
+            last_name: None,
+            username: Some("Herinnskuy".to_owned()),
+        };
+        assert_eq!(
+            resolve_tg_user_actor_with_map(&akbar, map),
+            ActorId::new("tg:user:herinnskuy")
+        );
+
+        let owner = TgUser {
+            id: 6350632215,
+            is_bot: false,
+            first_name: "Owner".to_owned(),
+            last_name: None,
+            username: Some("arabkotatahu".to_owned()),
+        };
+        assert_eq!(
+            resolve_tg_user_actor_with_map(&owner, map),
+            ActorId::new("tg:user:6350632215")
+        );
+
+        let unknown = TgUser {
+            id: 123456,
+            is_bot: false,
+            first_name: "Anon".to_owned(),
+            last_name: None,
+            username: Some("someone_else".to_owned()),
+        };
+        assert_eq!(
+            resolve_tg_user_actor_with_map(&unknown, map),
+            ActorId::new("tg:user:123456")
+        );
+
+        let no_username = TgUser {
+            id: 777,
+            is_bot: false,
+            first_name: "NoUname".to_owned(),
+            last_name: None,
+            username: None,
+        };
+        assert_eq!(
+            resolve_tg_user_actor_with_map(&no_username, map),
+            ActorId::new("tg:user:777")
+        );
+        assert_eq!(
+            resolve_tg_user_actor_with_map(&akbar, None),
+            ActorId::new("tg:user:99887766")
+        );
+    }
 }
