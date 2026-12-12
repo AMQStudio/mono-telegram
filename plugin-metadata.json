@@ -43,7 +43,7 @@
   },
   "technical": {
     "binary": "body-telegram",
-    "waist2": "monoagens.body.v1",
+    "waist2": "monoharness.body.v1",
     "protocol_version": "1.0",
     "capabilities": ["chat.speak", "chat.send_buttons", "chat.react", "chat.typing", "chat.send_media", "chat.send_sticker", "chat.send_poll", "chat.edit", "chat.delete"]
   }

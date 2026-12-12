@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use monoagens_body_sdk::{ActorId, PlaceId};
+use monoharness_body_sdk::{ActorId, PlaceId};
 use serde::{Deserialize, Serialize};
 
 /// Canonical Telegram text bubble cap (`L_cap = 4096` UTF-8 chars/bytes).

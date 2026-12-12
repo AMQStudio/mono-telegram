@@ -125,7 +125,7 @@ impl OfflineTelegramTransport {
                 is_bot: true,
                 first_name: "OfflineBot".to_owned(),
                 last_name: None,
-                username: Some("offline_monoagens_bot".to_owned()),
+                username: Some("offline_monoharness_bot".to_owned()),
             }),
         }
     }
@@ -337,7 +337,7 @@ pub struct RecordingTelegramTransport {
 
 impl Default for RecordingTelegramTransport {
     fn default() -> Self {
-        Self::new(777_000, "test_monoagens_bot")
+        Self::new(777_000, "test_monoharness_bot")
     }
 }
 

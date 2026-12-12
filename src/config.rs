@@ -1,20 +1,20 @@
 //! Self-managed plugin configuration and state directory resolution for `body-telegram`.
 //!
-//! Reads `MONOAGENS_PLUGIN_CONFIG` (auto-generating a commented default `telegram.toml`
+//! Reads `MONOHARNESS_PLUGIN_CONFIG` (auto-generating a commented default `telegram.toml`
 //! on first run only when the env var is set and non-empty) and resolves state persistence
-//! via `MONOAGENS_PLUGIN_STATE_DIR` with fallback to `MONOAGENS_BODY_STATE_DIR`.
+//! via `MONOHARNESS_PLUGIN_STATE_DIR` with fallback to `MONOHARNESS_BODY_STATE_DIR`.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use monoagens_body_kit::load_state_dir_from_env;
+use monoharness_body_kit::load_state_dir_from_env;
 
 /// Environment variable pointing to the plugin's self-managed TOML config file.
-pub const ENV_PLUGIN_CONFIG: &str = "MONOAGENS_PLUGIN_CONFIG";
+pub const ENV_PLUGIN_CONFIG: &str = "MONOHARNESS_PLUGIN_CONFIG";
 
 /// Environment variable pointing to the plugin's self-managed state directory.
-pub const ENV_PLUGIN_STATE_DIR: &str = "MONOAGENS_PLUGIN_STATE_DIR";
+pub const ENV_PLUGIN_STATE_DIR: &str = "MONOHARNESS_PLUGIN_STATE_DIR";
 
 /// Current schema version for `telegram.toml`.
 pub const TELEGRAM_CONFIG_VERSION: u32 = 1;
@@ -28,7 +28,7 @@ pub const DEFAULT_APPROVE_BUTTON_LABEL: &str = "✅ Approve";
 /// Default native inline denial button label.
 pub const DEFAULT_DENY_BUTTON_LABEL: &str = "❌ Deny";
 
-/// Self-managed configuration loaded from `plugins/telegram.toml` (`MONOAGENS_PLUGIN_CONFIG`).
+/// Self-managed configuration loaded from `plugins/telegram.toml` (`MONOHARNESS_PLUGIN_CONFIG`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TelegramPluginConfig {
     pub version: u32,
@@ -53,9 +53,9 @@ impl Default for TelegramPluginConfig {
 }
 
 impl TelegramPluginConfig {
-    /// Loads configuration from `MONOAGENS_PLUGIN_CONFIG` if set and non-empty.
+    /// Loads configuration from `MONOHARNESS_PLUGIN_CONFIG` if set and non-empty.
     ///
-    /// - When `MONOAGENS_PLUGIN_CONFIG` is unset or empty, returns [`Self::default()`] without
+    /// - When `MONOHARNESS_PLUGIN_CONFIG` is unset or empty, returns [`Self::default()`] without
     ///   creating any files on disk (safe for conformance runs).
     /// - When set to a non-existent path, creates parent directories, writes a commented
     ///   default `telegram.toml`, and returns [`Self::default()`].
@@ -114,7 +114,7 @@ impl TelegramPluginConfig {
             _ => "# default_parse_mode = \"HTML\"".to_owned(),
         };
         format!(
-            "# MonoAgens Telegram plugin configuration (self-managed)\n\
+            "# MonoHarness Telegram plugin configuration (self-managed)\n\
              version = {}\n\n\
              # Optional default Telegram parse_mode when not specified per-action (\"HTML\", \"MarkdownV2\", \"Markdown\")\n\
              {}\n\n\
@@ -207,8 +207,8 @@ impl TelegramPluginConfig {
     }
 }
 
-/// Resolves the state directory from `MONOAGENS_PLUGIN_STATE_DIR` first,
-/// falling back to `MONOAGENS_BODY_STATE_DIR`.
+/// Resolves the state directory from `MONOHARNESS_PLUGIN_STATE_DIR` first,
+/// falling back to `MONOHARNESS_BODY_STATE_DIR`.
 #[must_use]
 pub fn resolve_state_dir_from_env() -> Option<PathBuf> {
     env::var_os(ENV_PLUGIN_STATE_DIR)

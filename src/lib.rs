@@ -1,4 +1,4 @@
-//! Telegram Waist-2 (`monoagens.body.v1`) Body (`body-telegram`).
+//! Telegram Waist-2 (`monoharness.body.v1`) Body (`body-telegram`).
 //!
 //! Translates strictly at the edge between the Telegram Bot API and Waist-2 domain
 //! facts (`CapabilityDescriptor`s, `Percept`s, `Action`s, `AttachmentHandle`s, and `Receipt`s).
@@ -17,11 +17,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use monoagens_body_kit::{
+use monoharness_body_kit::{
     BargeInToken, BubbleSender, EchoRegistry, HonestCueThresholds, capability_schema_hash,
     deliver_split_bubbles, make_refused_receipt, make_terminal_receipt, split_text_chunks,
 };
-use monoagens_body_sdk::{
+use monoharness_body_sdk::{
     ActionCancelParams, ActionCancelResult, ActionExecuteParams, ActionExecuteResult, ActionId,
     ActorId, ApprovalResolveParams, ApprovalResolveResult, AttachmentHandle, Audience,
     BodyDiscoverParams, BodyDiscoverResult, BodyHandler, BodyId, BodyShutdownParams,
@@ -77,15 +77,15 @@ fn resolve_tg_user_actor_with_map(user: &TgUser, raw_map: Option<&str>) -> Actor
 }
 
 /// Resolves a Telegram sender to a Waist-2 [`ActorId`], honoring optional
-/// `MONOAGENS_TG_USERNAME_ACTORS` (`username=actor_id,...`, case-insensitive, `@` optional)
+/// `MONOHARNESS_TG_USERNAME_ACTORS` (`username=actor_id,...`, case-insensitive, `@` optional)
 /// before falling back to `tg:user:<numeric_id>`.
 fn resolve_tg_user_actor(user: &TgUser) -> ActorId {
-    let raw_map = std::env::var("MONOAGENS_TG_USERNAME_ACTORS").ok();
+    let raw_map = std::env::var("MONOHARNESS_TG_USERNAME_ACTORS").ok();
     resolve_tg_user_actor_with_map(user, raw_map.as_deref())
 }
 
 /// Callback data prefix used for generic native `approval.prompt` inline buttons.
-pub const APPROVAL_CALLBACK_PREFIX: &str = "monoagens:approval:";
+pub const APPROVAL_CALLBACK_PREFIX: &str = "monoharness:approval:";
 
 /// Max bounded number of in-flight `approval.prompt` bindings tracked in memory.
 const MAX_PENDING_APPROVAL_BINDINGS: usize = 1024;
@@ -166,7 +166,7 @@ impl BlobStager for MemoryBlobStager {
         scope_id: Option<&str>,
     ) -> Result<StagedBlob, String> {
         self.next_seq += 1;
-        let sha256 = monoagens_body_sdk::sha256_hex(bytes);
+        let sha256 = monoharness_body_sdk::sha256_hex(bytes);
         let blob_ref = format!("blob://staged/tg-{}-{}", self.next_seq, &sha256[..12]);
         self.staged.push(StagedRecord {
             blob_ref: blob_ref.clone(),
@@ -437,7 +437,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
     }
 
     /// Translates one inbound Telegram [`TgUpdate`] into either a Waist-2 `percept/emit`
-    /// or an `approval/resolve` request (for `monoagens:approval:*` inline button taps).
+    /// or an `approval/resolve` request (for `monoharness:approval:*` inline button taps).
     ///
     /// Automatically suppresses self-echoes, answers `callback_query` taps via Telegram Bot API,
     /// maintains non-empty group `audience` caches, and stages attachments `> 256 KiB` via `blob/put`.
@@ -2264,7 +2264,7 @@ fn refused_result(
     capability_id: CapabilityId,
     reason_code: &str,
     detail: impl Into<String>,
-    h_act: Option<monoagens_body_sdk::HAct>,
+    h_act: Option<monoharness_body_sdk::HAct>,
     now_ms: u64,
 ) -> ActionExecuteResult {
     ActionExecuteResult {
@@ -2285,7 +2285,7 @@ fn done_result(
     capability_id: CapabilityId,
     delivered_units: u64,
     detail_json: Value,
-    h_act: Option<monoagens_body_sdk::HAct>,
+    h_act: Option<monoharness_body_sdk::HAct>,
     now_ms: u64,
 ) -> ActionExecuteResult {
     ActionExecuteResult {
@@ -2313,7 +2313,7 @@ fn failed_result(
     detail: String,
     progress: f32,
     delivered_units: u64,
-    h_act: Option<monoagens_body_sdk::HAct>,
+    h_act: Option<monoharness_body_sdk::HAct>,
     now_ms: u64,
 ) -> ActionExecuteResult {
     ActionExecuteResult {
@@ -2422,7 +2422,7 @@ impl<T: TelegramTransport> BodyHandler for TelegramBody<T> {
         }
 
         let is_delivery_probe = params.payload.as_bytes() == b"delivery-timing-probe"
-            || params.headers.meta.get("org.monoagens.delivery_probe")
+            || params.headers.meta.get("org.monoharness.delivery_probe")
                 == Some(&MetaValue::Bool(true));
 
         // In offline conformance probe mode against the virtual `tg:system` place,

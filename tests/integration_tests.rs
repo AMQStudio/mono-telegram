@@ -10,8 +10,8 @@ use body_telegram::{
     TgChat, TgChatAction, TgChatMember, TgDocument, TgMessage, TgMessageReactionUpdated,
     TgPhotoSize, TgReactionType, TgSticker, TgUpdate, TgUser, TgVoice, extract_receipt_pids,
 };
-use monoagens_body_kit::PersistentBodyRuntime;
-use monoagens_body_sdk::{
+use monoharness_body_kit::PersistentBodyRuntime;
+use monoharness_body_sdk::{
     ActionExecuteParams, ActionId, ActorId, Audience, BodyDiscoverParams, BodyHandler, BodyId,
     CapabilityId, HAct, MAX_INLINE_ATTACHMENT_BYTES, OpaquePayload, PerceptEmitParams, PlaceId,
     ReceiptOutcome, Waist2ErrorCode, Waist2Headers, Waist2Method, Waist2Request, Waist2Response,
@@ -462,9 +462,9 @@ fn errors_unknown_capability_empty_audience_and_unowned_place() {
         origin_actor: None,
         place: PlaceId::new("cli:terminal"),
         audience: Some(Audience::new([ActorId::new("tg:user:1")])),
-        timestamp_ms: monoagens_body_sdk::Time::from_millis(100),
+        timestamp_ms: monoharness_body_sdk::Time::from_millis(100),
         payload: OpaquePayload::from_bytes(b"hi".to_vec()),
-        taint: monoagens_body_sdk::Taint::Untrusted,
+        taint: monoharness_body_sdk::Taint::Untrusted,
         addressees: Vec::new(),
         named: Vec::new(),
         orient: Vec::new(),
@@ -950,7 +950,7 @@ async fn live_transport_http_mock_server_exercises_all_endpoints() {
         body.init_bot_identity().unwrap();
 
         let speak_req = Waist2Request::new(
-            Some(monoagens_body_sdk::RpcId::Int(1)),
+            Some(monoharness_body_sdk::RpcId::Int(1)),
             Waist2Method::ActionExecute,
             make_exec(
                 "live-speak",
@@ -966,13 +966,13 @@ async fn live_transport_http_mock_server_exercises_all_endpoints() {
         );
         let line = serde_json::to_string(&speak_req).unwrap();
         let reply_line = runtime.dispatch_line(&line, &mut body).unwrap();
-        let resp: Waist2Response<monoagens_body_sdk::ActionExecuteResult> =
+        let resp: Waist2Response<monoharness_body_sdk::ActionExecuteResult> =
             serde_json::from_str(&reply_line).unwrap();
         assert!(resp.result.unwrap().accepted);
 
         // Multipart sendMediaGroup with raw bytes + URL
         let media_req = Waist2Request::new(
-            Some(monoagens_body_sdk::RpcId::Int(2)),
+            Some(monoharness_body_sdk::RpcId::Int(2)),
             Waist2Method::ActionExecute,
             make_exec(
                 "live-album",
@@ -998,7 +998,7 @@ async fn live_transport_http_mock_server_exercises_all_endpoints() {
         let media_reply = runtime
             .dispatch_line(&serde_json::to_string(&media_req).unwrap(), &mut body)
             .unwrap();
-        let media_resp: Waist2Response<monoagens_body_sdk::ActionExecuteResult> =
+        let media_resp: Waist2Response<monoharness_body_sdk::ActionExecuteResult> =
             serde_json::from_str(&media_reply).unwrap();
         assert_eq!(media_resp.result.unwrap().receipt.unwrap().delivered_units, Some(2));
 
@@ -1136,7 +1136,7 @@ fn binary_auto_initializes_plugin_config_and_state_dir_from_env() {
     let state_dir = temp.path().join("state").join("telegram");
 
     let discover_req = serde_json::to_string(&Waist2Request::new(
-        Some(monoagens_body_sdk::RpcId::Int(1)),
+        Some(monoharness_body_sdk::RpcId::Int(1)),
         Waist2Method::BodyDiscover,
         BodyDiscoverParams {
             headers: Waist2Headers::new("d-env"),
@@ -1145,9 +1145,9 @@ fn binary_auto_initializes_plugin_config_and_state_dir_from_env() {
     ))
     .unwrap();
     let shutdown_req = serde_json::to_string(&Waist2Request::new(
-        Some(monoagens_body_sdk::RpcId::Int(2)),
+        Some(monoharness_body_sdk::RpcId::Int(2)),
         Waist2Method::BodyShutdown,
-        monoagens_body_sdk::BodyShutdownParams {
+        monoharness_body_sdk::BodyShutdownParams {
             headers: Waist2Headers::new("s-env"),
             body_id: BodyId::new("body-telegram"),
             reason: None,
@@ -1157,9 +1157,9 @@ fn binary_auto_initializes_plugin_config_and_state_dir_from_env() {
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_body-telegram"))
         .arg("--offline")
-        .env("MONOAGENS_PLUGIN_CONFIG", &cfg_path)
-        .env("MONOAGENS_PLUGIN_STATE_DIR", &state_dir)
-        .env_remove("MONOAGENS_BODY_STATE_DIR")
+        .env("MONOHARNESS_PLUGIN_CONFIG", &cfg_path)
+        .env("MONOHARNESS_PLUGIN_STATE_DIR", &state_dir)
+        .env_remove("MONOHARNESS_BODY_STATE_DIR")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1178,17 +1178,17 @@ fn binary_auto_initializes_plugin_config_and_state_dir_from_env() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(cfg_path.exists(), "MONOAGENS_PLUGIN_CONFIG should be auto-generated");
+    assert!(cfg_path.exists(), "MONOHARNESS_PLUGIN_CONFIG should be auto-generated");
     assert!(
         state_dir.join("waist2_body_state.json").exists(),
-        "MONOAGENS_PLUGIN_STATE_DIR should store PersistentBodyRuntime state"
+        "MONOHARNESS_PLUGIN_STATE_DIR should store PersistentBodyRuntime state"
     );
 
     // Every line on stdout must be valid JSON-RPC (no logs/config notices on stdout)
     let stdout_str = String::from_utf8(output.stdout).unwrap();
     let lines: Vec<&str> = stdout_str.lines().collect();
     assert_eq!(lines.len(), 2);
-    let discover_resp: Waist2Response<monoagens_body_sdk::BodyDiscoverResult> =
+    let discover_resp: Waist2Response<monoharness_body_sdk::BodyDiscoverResult> =
         serde_json::from_str(lines[0]).unwrap();
     assert!(
         discover_resp
@@ -1269,12 +1269,12 @@ fn approval_prompt_renders_inline_buttons_and_resolves_via_callback_query() {
     assert_eq!(kb[0][0].text, "Yes, Proceed");
     assert_eq!(
         kb[0][0].callback_data.as_deref(),
-        Some("monoagens:approval:held-act-99:approve")
+        Some("monoharness:approval:held-act-99:approve")
     );
     assert_eq!(kb[0][1].text, "No, Stop");
     assert_eq!(
         kb[0][1].callback_data.as_deref(),
-        Some("monoagens:approval:held-act-99:deny")
+        Some("monoharness:approval:held-act-99:deny")
     );
 
     // 2. Tapping Approve translates to OutboundTelegramEvent::ApprovalResolve (NOT percept/emit)
@@ -1591,7 +1591,7 @@ async fn live_mock_http_approval_prompt_and_callback_resolve() {
                 message: None,
                 inline_message_id: None,
                 chat_instance: None,
-                data: Some("monoagens:approval:http-held-1:approve".to_owned()),
+                data: Some("monoharness:approval:http-held-1:approve".to_owned()),
             }),
             message_reaction: None,
         };
@@ -1621,11 +1621,11 @@ async fn live_mock_http_approval_prompt_and_callback_resolve() {
     let send_val: Value = serde_json::from_str(&send_msg.body).unwrap();
     assert_eq!(
         send_val["reply_markup"]["inline_keyboard"][0][0]["callback_data"],
-        json!("monoagens:approval:http-held-1:approve")
+        json!("monoharness:approval:http-held-1:approve")
     );
     assert_eq!(
         send_val["reply_markup"]["inline_keyboard"][0][1]["callback_data"],
-        json!("monoagens:approval:http-held-1:deny")
+        json!("monoharness:approval:http-held-1:deny")
     );
 
     let ack = calls
@@ -1729,7 +1729,7 @@ fn handshake_is_answered_while_getme_never_returns() {
     let temp = tempfile::tempdir().unwrap();
     let state_dir = temp.path().join("state");
     let discover = serde_json::to_string(&Waist2Request::new(
-        Some(monoagens_body_sdk::RpcId::Int(1)),
+        Some(monoharness_body_sdk::RpcId::Int(1)),
         Waist2Method::BodyDiscover,
         BodyDiscoverParams {
             headers: Waist2Headers::new("d-hs"),
@@ -1740,9 +1740,9 @@ fn handshake_is_answered_while_getme_never_returns() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_body-telegram"))
         .args(["--api-base", &base, "--token-env", "TG_TEST_TOKEN"])
         .env("TG_TEST_TOKEN", "123:abc")
-        .env("MONOAGENS_PLUGIN_CONFIG", temp.path().join("tg.toml"))
-        .env("MONOAGENS_PLUGIN_STATE_DIR", &state_dir)
-        .env_remove("MONOAGENS_BODY_STATE_DIR")
+        .env("MONOHARNESS_PLUGIN_CONFIG", temp.path().join("tg.toml"))
+        .env("MONOHARNESS_PLUGIN_STATE_DIR", &state_dir)
+        .env_remove("MONOHARNESS_BODY_STATE_DIR")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

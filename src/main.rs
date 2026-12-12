@@ -15,8 +15,8 @@ use body_telegram::{
     TelegramTransport, poll_error_backoff, resolve_state_dir_from_env,
 };
 use clap::Parser;
-use monoagens_body_kit::PersistentBodyRuntime;
-use monoagens_body_sdk::{
+use monoharness_body_kit::PersistentBodyRuntime;
+use monoharness_body_sdk::{
     ApprovalResolveResult, BlobGetResult, BlobPutResult, BodyId, InboundFrame, OutboundBuilder,
     PlaceId, RpcId, Waist2Response, parse_inbound_line, verify_blob_get,
 };
@@ -95,7 +95,7 @@ impl StdioRpcBridge {
 
     fn call_blocking<P: serde::Serialize>(
         &self,
-        make_req: impl FnOnce(&mut OutboundBuilder) -> monoagens_body_sdk::Waist2Request<P>,
+        make_req: impl FnOnce(&mut OutboundBuilder) -> monoharness_body_sdk::Waist2Request<P>,
     ) -> Result<Value, String> {
         let req = {
             let mut b = self.builder.lock().expect("outbound builder lock");
@@ -292,9 +292,9 @@ fn run_live(args: CliArgs, token: String) -> Result<(), String> {
                             match translated {
                                 Ok(Some(OutboundTelegramEvent::Percept(percept_params))) => {
                                     if let Err(err) = rpc_poll.call_blocking(|b| {
-                                        monoagens_body_sdk::Waist2Request::new(
+                                        monoharness_body_sdk::Waist2Request::new(
                                             Some(b.next_rpc_id()),
-                                            monoagens_body_sdk::Waist2Method::PerceptEmit,
+                                            monoharness_body_sdk::Waist2Method::PerceptEmit,
                                             *percept_params,
                                         )
                                     }) {
@@ -306,9 +306,9 @@ fn run_live(args: CliArgs, token: String) -> Result<(), String> {
                                     let approved = outbound.params.approved;
                                     let resolver = outbound.params.resolver.clone();
                                     match rpc_poll.call_blocking(|b| {
-                                        monoagens_body_sdk::Waist2Request::new(
+                                        monoharness_body_sdk::Waist2Request::new(
                                             Some(b.next_rpc_id()),
-                                            monoagens_body_sdk::Waist2Method::ApprovalResolve,
+                                            monoharness_body_sdk::Waist2Method::ApprovalResolve,
                                             outbound.params,
                                         )
                                     }) {
