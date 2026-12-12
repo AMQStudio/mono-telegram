@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: fmt / clippy / test
+    runs-on: ubuntu-latest
+    steps:
+      # SDK is unpublished: check out the sibling Mono-SDK repo next to this one.
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/Mono-SDK
+          path: Mono-SDK
+      - uses: actions/checkout@v4
+        with:
+          path: Mono-Telegram
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - working-directory: Mono-Telegram
+        run: cargo fmt --check
+      - working-directory: Mono-Telegram
+        run: cargo clippy --all-targets -- -D warnings
+      - working-directory: Mono-Telegram
+        run: cargo test

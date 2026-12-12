@@ -1,0 +1,33 @@
+[workspace]
+
+[package]
+name = "body-telegram"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Telegram Waist-2 (monoagens.body.v1) body binary"
+
+[[bin]]
+name = "body-telegram"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.23"
+clap = { version = "4.6", features = ["derive"] }
+monoagens-body-kit = { version = "0.1.0", path = "../Mono-SDK/body-kit" }
+monoagens-body-sdk = { version = "0.1.0", path = "../Mono-SDK/sdk/rust" }
+reqwest = { version = "0.13", features = ["blocking", "json", "multipart"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "io-util", "sync", "time", "signal", "net"] }
+
+[dev-dependencies]
+tempfile = "3.27"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
