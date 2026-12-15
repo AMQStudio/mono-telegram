@@ -16,8 +16,14 @@ fn metadata() -> Value {
 #[test]
 fn metadata_contract_en_and_id_present() {
     let m = metadata();
-    assert_eq!(m["schema"], 1);
+    assert_eq!(m["schema"], 2);
     assert_eq!(m["id"], "telegram");
+    assert_eq!(m["assistant_scope"], "per_assistant");
+    let svg = m["icon_svg"].as_str().expect("icon_svg string");
+    monoharness_body_kit::validate_icon_svg(svg).expect("valid icon_svg");
+    let visual: monoharness_body_kit::PluginVisualMetadata =
+        serde_json::from_value(m.clone()).expect("PluginVisualMetadata parses");
+    assert!(!visual.config_schema.is_empty(), "config_schema non-empty");
     assert_eq!(m["fallback"], serde_json::json!(["requested", "en", "canonical_name"]));
     for locale in ["en", "id"] {
         let loc = &m["locales"][locale];

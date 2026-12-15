@@ -1,8 +1,118 @@
 {
-  "schema": 1,
+  "schema": 2,
   "id": "telegram",
   "canonical_name": "Telegram",
   "fallback": ["requested", "en", "canonical_name"],
+  "icon_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M21.5 3.5 2.5 11l6.5 2.5L18 7l-6.5 8.5 5 4.5 5-16.5z\"/><path d=\"M9 13.5v4.5l2.5-2.5\"/></svg>",
+  "assistant_scope": "per_assistant",
+  "config_schema": [
+    {
+      "key": "TELEGRAM_BOT_TOKEN",
+      "type": "secret",
+      "label": {
+        "en": "Telegram Bot Token",
+        "id": "Token Bot Telegram"
+      },
+      "description": {
+        "en": "Bot API token issued by @BotFather (supplied via TELEGRAM_BOT_TOKEN).",
+        "id": "Token Bot API dari @BotFather (diteruskan melalui TELEGRAM_BOT_TOKEN)."
+      },
+      "default": "",
+      "required": true,
+      "secret": true
+    },
+    {
+      "key": "default_parse_mode",
+      "type": "select",
+      "label": {
+        "en": "Default Parse Mode",
+        "id": "Mode Format Bawaan"
+      },
+      "description": {
+        "en": "Default Telegram message formatting mode when not specified per message.",
+        "id": "Mode pemformatan pesan Telegram bawaan saat tidak ditentukan per pesan."
+      },
+      "default": "",
+      "required": false,
+      "secret": false,
+      "options": ["", "HTML", "MarkdownV2", "Markdown"]
+    },
+    {
+      "key": "poll_timeout_secs",
+      "type": "number",
+      "label": {
+        "en": "Poll Timeout (Seconds)",
+        "id": "Batas Waktu Polling (Detik)"
+      },
+      "description": {
+        "en": "Long-polling timeout in seconds passed to Telegram getUpdates.",
+        "id": "Batas waktu long-polling dalam detik yang dikirim ke getUpdates Telegram."
+      },
+      "default": 20,
+      "required": false,
+      "secret": false
+    },
+    {
+      "key": "auto_typing_on_speak",
+      "type": "boolean",
+      "label": {
+        "en": "Auto Typing Indicator",
+        "id": "Indikator Mengetik Otomatis"
+      },
+      "description": {
+        "en": "Automatically send a typing chat action before chat.speak and chat.send_buttons.",
+        "id": "Kirim aksi mengetik secara otomatis sebelum chat.speak dan chat.send_buttons."
+      },
+      "default": true,
+      "required": false,
+      "secret": false
+    },
+    {
+      "key": "approve_button_label",
+      "type": "string",
+      "label": {
+        "en": "Approve Button Label",
+        "id": "Label Tombol Setuju"
+      },
+      "description": {
+        "en": "Inline keyboard button text used for approving held actions.",
+        "id": "Teks tombol inline keyboard untuk menyetujui tindakan yang tertahan."
+      },
+      "default": "✅ Approve",
+      "required": false,
+      "secret": false
+    },
+    {
+      "key": "deny_button_label",
+      "type": "string",
+      "label": {
+        "en": "Deny Button Label",
+        "id": "Label Tombol Tolak"
+      },
+      "description": {
+        "en": "Inline keyboard button text used for denying held actions.",
+        "id": "Teks tombol inline keyboard untuk menolak tindakan yang tertahan."
+      },
+      "default": "❌ Deny",
+      "required": false,
+      "secret": false
+    },
+    {
+      "key": "api_base",
+      "type": "string",
+      "label": {
+        "en": "Telegram API Base URL",
+        "id": "URL Dasar API Telegram"
+      },
+      "description": {
+        "en": "Base URL for the Telegram Bot API endpoint.",
+        "id": "URL dasar untuk endpoint Telegram Bot API."
+      },
+      "default": "https://api.telegram.org",
+      "required": false,
+      "secret": false
+    }
+  ],
   "locales": {
     "en": {
       "display_name": "Telegram",
