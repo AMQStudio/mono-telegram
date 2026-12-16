@@ -7,12 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build (e.g. v0.1.0)"
+        description: "Release tag to build (e.g. v0.1.0-rc.1)"
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -24,6 +24,10 @@ jobs:
         include:
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+            ext: ""
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
             archive: tar.gz
             ext: ""
           - os: macos-latest
@@ -42,63 +46,104 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/Mono-SDK
-          path: Mono-SDK
+          repository: ${{ github.repository_owner }}/mono-sdk
+          path: mono-sdk
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          path: Mono-Telegram
+          path: mono-telegram
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
       - name: Build body-telegram (release)
-        working-directory: Mono-Telegram
+        working-directory: mono-telegram
         run: cargo build --release --target ${{ matrix.target }}
 
       - name: Package release archive (Unix)
         if: matrix.archive == 'tar.gz'
         shell: bash
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
         run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          STAGE="mono-telegram-${TAG}-${{ matrix.target }}"
+          TAG="${INPUT_TAG:-${REF_NAME}}"
+          STAGE="mono-telegram-${TAG}-${TARGET}"
           mkdir -p "${STAGE}"
-          cp "Mono-Telegram/target/${{ matrix.target }}/release/body-telegram" "${STAGE}/body-telegram"
-          cp Mono-Telegram/LICENSE Mono-Telegram/README.md "${STAGE}/"
+          cp "mono-telegram/target/${TARGET}/release/body-telegram" "${STAGE}/body-telegram"
+          cp mono-telegram/LICENSE mono-telegram/README.md "${STAGE}/"
           tar -czf "${STAGE}.tar.gz" "${STAGE}"
-          echo "ASSET=${STAGE}.tar.gz" >> "$GITHUB_ENV"
+          sha256sum "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256"
+          {
+            echo "ASSET=${STAGE}.tar.gz"
+            echo "ASSET_SHA=${STAGE}.tar.gz.sha256"
+          } >> "$GITHUB_ENV"
 
       - name: Package release archive (Windows)
         if: matrix.archive == 'zip'
         shell: pwsh
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
         run: |
-          $tag = if ("${{ github.event.inputs.tag }}" -ne "") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
-          $stage = "mono-telegram-$tag-${{ matrix.target }}"
+          $tag = if ($env:INPUT_TAG -ne "") { $env:INPUT_TAG } else { $env:REF_NAME }
+          $stage = "mono-telegram-$tag-$env:TARGET"
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
-          Copy-Item "Mono-Telegram\target\${{ matrix.target }}\release\body-telegram.exe" "$stage\body-telegram.exe"
-          Copy-Item Mono-Telegram\LICENSE, Mono-Telegram\README.md "$stage\"
+          Copy-Item "mono-telegram\target\$env:TARGET\release\body-telegram.exe" "$stage\body-telegram.exe"
+          Copy-Item mono-telegram\LICENSE, mono-telegram\README.md "$stage\"
           Compress-Archive -Path $stage -DestinationPath "$stage.zip" -Force
+          $hash = (Get-FileHash -Path "$stage.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $stage.zip" | Set-Content -Path "$stage.zip.sha256" -NoNewline
           Add-Content -Path $env:GITHUB_ENV -Value "ASSET=$stage.zip"
+          Add-Content -Path $env:GITHUB_ENV -Value "ASSET_SHA=$stage.zip.sha256"
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.target }}
-          path: ${{ env.ASSET }}
+          path: |
+            ${{ env.ASSET }}
+            ${{ env.ASSET_SHA }}
 
   publish:
     name: Publish GitHub Release
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
+      - name: Resolve release tag & prerelease flag
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${INPUT_TAG:-${REF_NAME}}"
+          PRERELEASE="false"
+          if [[ "$TAG" == *"-rc."* || "$TAG" == *"-alpha."* || "$TAG" == *"-beta."* ]]; then
+            PRERELEASE="true"
+          fi
+          {
+            echo "tag=${TAG}"
+            echo "prerelease=${PRERELEASE}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Generate SHA256SUMS.txt
         working-directory: dist
-        run: sha256sum * > SHA256SUMS.txt
+        run: sha256sum *.tar.gz *.zip > SHA256SUMS.txt
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           generate_release_notes: true
           files: dist/*
