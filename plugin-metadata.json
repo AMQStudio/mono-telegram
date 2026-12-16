@@ -156,5 +156,23 @@
     "waist2": "monoharness.body.v1",
     "protocol_version": "1.0",
     "capabilities": ["chat.speak", "chat.send_buttons", "chat.react", "chat.typing", "chat.send_media", "chat.send_sticker", "chat.send_poll", "chat.edit", "chat.delete"]
+  },
+  "capability_meta": {
+    "chat.speak": {
+      "activity_label_i18n": { "en": "Sending Telegram message", "id": "Mengirim pesan Telegram" },
+      "completed_label_i18n": { "en": "Sent Telegram message", "id": "Mengirim pesan Telegram" }
+    },
+    "chat.send_media": {
+      "activity_label_i18n": { "en": "Sending Telegram media", "id": "Mengirim media Telegram" },
+      "completed_label_i18n": { "en": "Sent Telegram media", "id": "Mengirim media Telegram" }
+    },
+    "chat.send_poll": {
+      "activity_label_i18n": { "en": "Sending Telegram poll", "id": "Mengirim polling Telegram" },
+      "completed_label_i18n": { "en": "Sent Telegram poll", "id": "Mengirim polling Telegram" }
+    },
+    "chat.react": {
+      "activity_label_i18n": { "en": "Reacting on Telegram", "id": "Memberi reaksi di Telegram" },
+      "completed_label_i18n": { "en": "Reacted on Telegram", "id": "Memberi reaksi di Telegram" }
+    }
   }
 }

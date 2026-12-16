@@ -31,3 +31,17 @@ unsafe_code = "deny"
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
+
+[profile.dev]
+debug = "line-tables-only"
+incremental = true
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+incremental = false
+
+[profile.debugging]
+inherits = "dev"
+debug = true
