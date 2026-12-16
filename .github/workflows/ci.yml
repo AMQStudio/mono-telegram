@@ -12,19 +12,19 @@ jobs:
     name: clippy / test
     runs-on: ubuntu-latest
     steps:
-      # SDK is unpublished: check out the sibling Mono-SDK repo next to this one.
+      # SDK is unpublished: check out the sibling mono-sdk repo next to this one.
       - uses: actions/checkout@v4
         with:
-          repository: ${{ github.repository_owner }}/Mono-SDK
-          path: Mono-SDK
+          repository: ${{ github.repository_owner }}/mono-sdk
+          path: mono-sdk
       - uses: actions/checkout@v4
         with:
-          path: Mono-Telegram
+          path: mono-telegram
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       # No fmt gate yet: MonoHarness sources are fmt-dirty under current stable rustfmt (pre-existing upstream drift); re-add after upstream `cargo fmt` normalization.
-      - working-directory: Mono-Telegram
+      - working-directory: mono-telegram
         run: cargo clippy --all-targets -- -D warnings
-      - working-directory: Mono-Telegram
+      - working-directory: mono-telegram
         run: cargo test
