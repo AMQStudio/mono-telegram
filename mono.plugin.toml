@@ -2,48 +2,73 @@
 kind = "write"
 spill = false
 label = "Approval Prompt"
+activity.en = { running = "Asking for approval", done = "Asked for approval" }
+activity.id = { running = "Meminta persetujuan", done = "Meminta persetujuan" }
 
 [contributes.capabilities."chat.delete"]
 kind = "write"
 spill = false
 label = "Delete Messages"
+activity.en = { running = "Deleting a message", done = "Deleted a message" }
+activity.id = { running = "Menghapus pesan", done = "Menghapus pesan" }
 
 [contributes.capabilities."chat.edit"]
 kind = "write"
 spill = false
 label = "Edit Messages"
+subject = "text"
+activity.en = { running = "Editing a message", done = "Edited a message" }
+activity.id = { running = "Mengedit pesan", done = "Mengedit pesan" }
 
 [contributes.capabilities."chat.react"]
 kind = "write"
 spill = false
 label = "React to Messages"
+subject = "emoji"
+activity.en = { running = "Reacting with {subject}", done = "Reacted with {subject}" }
+activity.id = { running = "Memberi reaksi {subject}", done = "Memberi reaksi {subject}" }
 
 [contributes.capabilities."chat.send_buttons"]
 kind = "write"
 spill = false
 label = "Send Buttons"
+subject = "text"
+activity.en = { running = "Sending a message with buttons", done = "Sent a message with buttons" }
+activity.id = { running = "Mengirim pesan dengan tombol", done = "Mengirim pesan dengan tombol" }
 
 [contributes.capabilities."chat.send_media"]
 kind = "write"
 spill = false
 label = "Send Media"
+activity.en = { running = "Sending a file", done = "Sent a file" }
+activity.id = { running = "Mengirim berkas", done = "Mengirim berkas" }
 
 [contributes.capabilities."chat.send_poll"]
 kind = "write"
 spill = false
 label = "Send Polls"
+subject = "question"
+activity.en = { running = "Sending the poll {subject}", done = "Sent the poll {subject}" }
+activity.id = { running = "Mengirim polling {subject}", done = "Mengirim polling {subject}" }
 
 [contributes.capabilities."chat.send_sticker"]
 kind = "write"
 spill = false
 label = "Send Stickers"
+activity.en = { running = "Sending a sticker", done = "Sent a sticker" }
+activity.id = { running = "Mengirim stiker", done = "Mengirim stiker" }
 
 [contributes.capabilities."chat.speak"]
 kind = "write"
 spill = false
 label = "Send Messages"
+subject = "text"
+activity.en = { running = "Sending a message", done = "Sent a message" }
+activity.id = { running = "Mengirim pesan", done = "Mengirim pesan" }
 
 [contributes.capabilities."chat.typing"]
 kind = "write"
 spill = false
 label = "Typing Indicator"
+activity.en = { running = "Showing that it is typing", done = "Showed that it is typing" }
+activity.id = { running = "Menampilkan tanda mengetik", done = "Menampilkan tanda mengetik" }

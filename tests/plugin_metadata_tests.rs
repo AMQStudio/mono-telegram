@@ -7,8 +7,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 fn metadata() -> Value {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-metadata.json");
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("plugin-metadata.json");
     let text = std::fs::read_to_string(&path).expect("plugin-metadata.json present");
     serde_json::from_str(&text).expect("plugin-metadata.json parses")
 }
@@ -24,10 +23,19 @@ fn metadata_contract_en_and_id_present() {
     let visual: monoharness_body_kit::PluginVisualMetadata =
         serde_json::from_value(m.clone()).expect("PluginVisualMetadata parses");
     assert!(!visual.config_schema.is_empty(), "config_schema non-empty");
-    assert_eq!(m["fallback"], serde_json::json!(["requested", "en", "canonical_name"]));
+    assert_eq!(
+        m["fallback"],
+        serde_json::json!(["requested", "en", "canonical_name"])
+    );
     for locale in ["en", "id"] {
         let loc = &m["locales"][locale];
-        for field in ["display_name", "summary", "description", "setup_guidance", "permissions"] {
+        for field in [
+            "display_name",
+            "summary",
+            "description",
+            "setup_guidance",
+            "permissions",
+        ] {
             let v = loc[field].as_str().unwrap_or_default();
             assert!(!v.trim().is_empty(), "{locale}.{field} must be non-empty");
         }
@@ -63,9 +71,7 @@ fn mono_plugin_manifest_matches_advertised_capabilities() {
             let cap_id = header
                 .strip_prefix("contributes.capabilities.\"")
                 .and_then(|s| s.strip_suffix('"'))
-                .unwrap_or_else(|| {
-                    panic!("unexpected table header on line {line_no}: {line}")
-                });
+                .unwrap_or_else(|| panic!("unexpected table header on line {line_no}: {line}"));
             assert!(
                 !manifest_caps.contains_key(cap_id),
                 "duplicate capability section '{cap_id}' on line {line_no}"
@@ -82,7 +88,10 @@ fn mono_plugin_manifest_matches_advertised_capabilities() {
             .unwrap_or_else(|| panic!("invalid assignment on line {line_no}: {line}"));
         let key = k.trim();
         assert!(
-            matches!(key, "kind" | "spill" | "label"),
+            matches!(
+                key,
+                "kind" | "spill" | "label" | "subject" | "activity.en" | "activity.id"
+            ),
             "unknown key '{key}' in capability metadata for {cap_id} (line {line_no})"
         );
         let prev = manifest_caps
@@ -139,5 +148,16 @@ fn mono_plugin_manifest_matches_advertised_capabilities() {
             .and_then(|v| v.strip_prefix('"').and_then(|s| s.strip_suffix('"')))
             .unwrap_or("");
         assert!(!label.trim().is_empty(), "empty label for {cap_id}");
+        for locale in ["activity.en", "activity.id"] {
+            let text = entry.get(locale).map_or("", String::as_str);
+            assert!(
+                text.contains("running = \"") && text.contains("done = \""),
+                "missing {locale} texts for {cap_id}"
+            );
+            assert!(
+                !text.contains("{subject}") || entry.contains_key("subject"),
+                "{cap_id} uses {{subject}} without naming it"
+            );
+        }
     }
 }
