@@ -1,0 +1,49 @@
+[contributes.capabilities."approval.prompt"]
+kind = "write"
+spill = false
+label = "Approval Prompt"
+
+[contributes.capabilities."chat.delete"]
+kind = "write"
+spill = false
+label = "Delete Messages"
+
+[contributes.capabilities."chat.edit"]
+kind = "write"
+spill = false
+label = "Edit Messages"
+
+[contributes.capabilities."chat.react"]
+kind = "write"
+spill = false
+label = "React to Messages"
+
+[contributes.capabilities."chat.send_buttons"]
+kind = "write"
+spill = false
+label = "Send Buttons"
+
+[contributes.capabilities."chat.send_media"]
+kind = "write"
+spill = false
+label = "Send Media"
+
+[contributes.capabilities."chat.send_poll"]
+kind = "write"
+spill = false
+label = "Send Polls"
+
+[contributes.capabilities."chat.send_sticker"]
+kind = "write"
+spill = false
+label = "Send Stickers"
+
+[contributes.capabilities."chat.speak"]
+kind = "write"
+spill = false
+label = "Send Messages"
+
+[contributes.capabilities."chat.typing"]
+kind = "write"
+spill = false
+label = "Typing Indicator"

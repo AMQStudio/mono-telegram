@@ -24,6 +24,7 @@ Offline smoke (no token, pure NDJSON on stdout):
 - Config file: `MONOHARNESS_PLUGIN_CONFIG` (auto-generates a commented default `telegram.toml`).
 - State: `MONOHARNESS_PLUGIN_STATE_DIR` (fallback `MONOHARNESS_BODY_STATE_DIR` via `monoharness-body-kit`).
 - Optional: `MONOHARNESS_TG_USERNAME_ACTORS="username=actor_id,..."` maps Telegram usernames to Waist-2 actor ids (case-insensitive, `@` optional); unset falls back to `tg:user:<numeric_id>`. See `docs/owner-delta-telegram.patch`.
+- Capability metadata (`kind`, `spill`, `label`) is declared in `mono.plugin.toml`.
 
 ## Conformance
 
