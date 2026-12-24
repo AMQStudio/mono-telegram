@@ -736,6 +736,7 @@ impl TelegramTransport for LiveTelegramTransport {
                 "callback_query",
                 "message_reaction",
                 "message_reaction_count",
+                "poll_answer",
                 "my_chat_member"
             ]
         });

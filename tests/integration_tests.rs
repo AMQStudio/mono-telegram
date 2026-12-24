@@ -9,8 +9,8 @@ use body_telegram::{
     SendPollPayload, TELEGRAM_TEXT_CAP, TelegramBody, TelegramPluginConfig, TelegramTransport,
     TgAnimation, TgCallbackQuery, TgChat, TgChatAction, TgChatMember, TgChatMemberUpdated,
     TgContact, TgDocument, TgLocation, TgMessage, TgMessageReactionCountUpdated,
-    TgMessageReactionUpdated, TgPhotoSize, TgPoll, TgPollOption, TgReactionCount, TgReactionType,
-    TgSticker, TgUpdate, TgUser, TgVenue, extract_receipt_pids,
+    TgMessageReactionUpdated, TgPhotoSize, TgPoll, TgPollAnswer, TgPollOption, TgReactionCount,
+    TgReactionType, TgSticker, TgUpdate, TgUser, TgVenue, TgVideo, TgVoice, extract_receipt_pids,
 };
 use monoharness_body_kit::PersistentBodyRuntime;
 use monoharness_body_sdk::{
@@ -584,6 +584,7 @@ fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filte
         callback_query: None,
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
     assert!(
@@ -645,6 +646,7 @@ fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filte
         callback_query: None,
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
     let percept = body
@@ -730,6 +732,7 @@ fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filte
         }),
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
     let cb_percept = body
@@ -784,6 +787,7 @@ fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filte
             }],
         }),
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
     let react_events = body.translate_update_events(&react_upd, None).unwrap();
@@ -1400,6 +1404,7 @@ fn approval_prompt_renders_inline_buttons_and_resolves_via_callback_query() {
         }),
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
 
@@ -1503,6 +1508,7 @@ fn approval_prompt_renders_inline_buttons_and_resolves_via_callback_query() {
         }),
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
     let deny_event = body
@@ -1543,6 +1549,7 @@ fn approval_prompt_renders_inline_buttons_and_resolves_via_callback_query() {
         }),
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
     match body.translate_update_event(&normal_cb, None).unwrap() {
@@ -1686,6 +1693,7 @@ async fn live_mock_http_approval_prompt_and_callback_resolve() {
             }),
             message_reaction: None,
             message_reaction_count: None,
+            poll_answer: None,
             my_chat_member: None,
         };
         let ev = body.translate_update_event(&upd, None).unwrap().unwrap();
@@ -1843,6 +1851,7 @@ fn approval_prompt_with_60_char_action_id_fits_telegram_64_byte_callback_limit()
         }),
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
     let ev = body
@@ -2122,6 +2131,7 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
         callback_query: None,
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
     let dm_percept = body
@@ -2163,6 +2173,7 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
         callback_query: None,
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
     let mention_percept = body
@@ -2188,6 +2199,7 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
         callback_query: None,
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
     let reply_user_percept = body
@@ -2219,6 +2231,7 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
         callback_query: None,
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
     let reply_echo_percept = body
@@ -2243,6 +2256,7 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
         callback_query: None,
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
     let ambient_percept = body
@@ -2267,6 +2281,7 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
         callback_query: None,
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     };
     let ambient_reply_percept = body
@@ -2286,6 +2301,7 @@ fn empty_update(update_id: i64) -> TgUpdate {
         callback_query: None,
         message_reaction: None,
         message_reaction_count: None,
+        poll_answer: None,
         my_chat_member: None,
     }
 }
@@ -2659,6 +2675,135 @@ fn twelve_hour_rule_and_animated_sticker_thumbnails_and_media_types() {
     assert_eq!(j8["type"], "poll_create");
     assert_eq!(j8["question"], "Makan apa?");
     assert_eq!(j8["options"], json!(["Sate", "Bakso"]));
+
+    // poll_answer maps option_ids to labels, and empty option_ids retracts the vote.
+    let mut u_vote = empty_update(9);
+    u_vote.poll_answer = Some(TgPollAnswer {
+        poll_id: "p1".to_owned(),
+        voter_chat: None,
+        user: Some(TgUser {
+            id: 42,
+            is_bot: false,
+            first_name: "Alice".to_owned(),
+            last_name: Some("Tan".to_owned()),
+            username: None,
+        }),
+        option_ids: vec![1],
+    });
+    let pv = body.translate_update(&u_vote, None).unwrap().unwrap();
+    let jv: Value = serde_json::from_slice(pv.payload.as_bytes()).unwrap();
+    assert_eq!(jv["type"], "poll_vote");
+    assert_eq!(jv["poll_message_id"], "8");
+    assert_eq!(jv["selected_options"], json!(["Bakso"]));
+
+    let mut u_retract = empty_update(10);
+    u_retract.poll_answer = Some(TgPollAnswer {
+        poll_id: "p1".to_owned(),
+        voter_chat: None,
+        user: Some(TgUser {
+            id: 42,
+            is_bot: false,
+            first_name: "Alice".to_owned(),
+            last_name: Some("Tan".to_owned()),
+            username: None,
+        }),
+        option_ids: vec![],
+    });
+    let pr = body.translate_update(&u_retract, None).unwrap().unwrap();
+    let jr: Value = serde_json::from_slice(pr.payload.as_bytes()).unwrap();
+    assert_eq!(jr["type"], "poll_vote");
+    assert_eq!(jr["poll_message_id"], "8");
+    assert_eq!(jr["selected_options"], json!([]));
+
+    // video, voice, and audio receive contract shapes.
+    let dm2 = TgChat {
+        id: 42,
+        chat_type: "private".to_owned(),
+        title: None,
+        username: None,
+        is_forum: None,
+    };
+    let alice2 = TgUser {
+        id: 42,
+        is_bot: false,
+        first_name: "Alice".to_owned(),
+        last_name: None,
+        username: None,
+    };
+    let mut m_vid = empty_msg(11, dm2.clone(), boot_secs + 7);
+    m_vid.from = Some(alice2.clone());
+    m_vid.video = Some(TgVideo {
+        file_id: "img-id".to_owned(),
+        file_unique_id: "v1".to_owned(),
+        width: 640,
+        height: 480,
+        duration: 5,
+        file_name: Some("clip.mp4".to_owned()),
+        mime_type: Some("video/mp4".to_owned()),
+        file_size: Some(4),
+    });
+    let mut u_vid = empty_update(11);
+    u_vid.message = Some(m_vid);
+    let j_vid: Value = serde_json::from_slice(
+        body.translate_update(&u_vid, None)
+            .unwrap()
+            .unwrap()
+            .payload
+            .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(j_vid["type"], "media");
+    assert_eq!(j_vid["kind"], "video");
+    assert_eq!(j_vid["seconds"], 5);
+
+    let mut m_vox = empty_msg(12, dm2.clone(), boot_secs + 8);
+    m_vox.from = Some(alice2.clone());
+    m_vox.voice = Some(TgVoice {
+        file_id: "img-id".to_owned(),
+        file_unique_id: "vx1".to_owned(),
+        duration: 3,
+        mime_type: Some("audio/ogg".to_owned()),
+        file_size: Some(4),
+    });
+    let mut u_vox = empty_update(12);
+    u_vox.message = Some(m_vox);
+    let j_vox: Value = serde_json::from_slice(
+        body.translate_update(&u_vox, None)
+            .unwrap()
+            .unwrap()
+            .payload
+            .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(j_vox["type"], "media");
+    assert_eq!(j_vox["kind"], "voice");
+    assert_eq!(j_vox["seconds"], 3);
+
+    let mut m_aud = empty_msg(13, dm2, boot_secs + 9);
+    m_aud.from = Some(alice2);
+    m_aud.audio = Some(body_telegram::TgAudio {
+        file_id: "img-id".to_owned(),
+        file_unique_id: "au1".to_owned(),
+        duration: 120,
+        performer: None,
+        title: None,
+        file_name: Some("song.mp3".to_owned()),
+        mime_type: Some("audio/mpeg".to_owned()),
+        file_size: Some(4),
+    });
+    let mut u_aud = empty_update(13);
+    u_aud.message = Some(m_aud);
+    let j_aud: Value = serde_json::from_slice(
+        body.translate_update(&u_aud, None)
+            .unwrap()
+            .unwrap()
+            .payload
+            .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(j_aud["type"], "media");
+    assert_eq!(j_aud["kind"], "audio");
+    assert_eq!(j_aud["seconds"], 120);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2706,6 +2851,7 @@ async fn get_updates_requests_all_required_allowed_updates() {
         "callback_query",
         "message_reaction",
         "message_reaction_count",
+        "poll_answer",
         "my_chat_member",
     ] {
         assert!(

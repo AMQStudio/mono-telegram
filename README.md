@@ -21,7 +21,7 @@ Offline smoke (no token, pure NDJSON on stdout):
 ## History and channels
 
 - **No chat history API**: the Telegram Bot API (`https://core.telegram.org/bots/api`) provides no history method. Pending updates from `getUpdates` are stored by Telegram for **at most 24 hours**. Pending updates newer than 12 hours are delivered normally (so the assistant can still reply to someone who wrote while offline); updates older than 12 hours are emitted with `history: true` and no addressees.
-- **Channels**: `channel_post` and `edited_channel_post` (in channels where the bot is an administrator) are emitted read-only as `tg:channel:<id>` with `chat_kind: "channel"` and `chat_title`. Anonymous reaction counts (`message_reaction_count`) and bot membership changes (`my_chat_member`) are requested in `allowed_updates`.
+- **Channels**: `channel_post` and `edited_channel_post` (in channels where the bot is an administrator) are emitted read-only as `tg:channel:<id>` with `chat_kind: "channel"` and `chat_title`. Anonymous reaction counts (`message_reaction_count`), non-anonymous poll votes (`poll_answer`), and bot membership changes (`my_chat_member`) are requested in `allowed_updates`.
 - **Stickers**: static stickers send the WebP image as attachment. Animated (`.tgs`) and video (`.webm`) stickers send the static `thumbnail` as the attachment with `is_animated: true` (or metadata only when Telegram provides no thumbnail).
 
 ## Configuration

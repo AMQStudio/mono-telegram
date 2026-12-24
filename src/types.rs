@@ -754,6 +754,18 @@ pub struct TgChatMemberUpdated {
     pub new_chat_member: TgChatMember,
 }
 
+/// Telegram `PollAnswer` object for non-anonymous poll vote updates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TgPollAnswer {
+    pub poll_id: String,
+    #[serde(default)]
+    pub voter_chat: Option<TgChat>,
+    #[serde(default)]
+    pub user: Option<TgUser>,
+    #[serde(default)]
+    pub option_ids: Vec<u32>,
+}
+
 /// Telegram `Update` object from `getUpdates`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TgUpdate {
@@ -772,6 +784,8 @@ pub struct TgUpdate {
     pub message_reaction: Option<TgMessageReactionUpdated>,
     #[serde(default)]
     pub message_reaction_count: Option<TgMessageReactionCountUpdated>,
+    #[serde(default)]
+    pub poll_answer: Option<TgPollAnswer>,
     #[serde(default)]
     pub my_chat_member: Option<TgChatMemberUpdated>,
 }

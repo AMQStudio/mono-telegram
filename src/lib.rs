@@ -45,9 +45,9 @@ pub use types::{
     TELEGRAM_TEXT_CAP, TelegramTarget, TgAnimation, TgApiResponse, TgAudio, TgCallbackQuery,
     TgChat, TgChatAction, TgChatMember, TgChatMemberUpdated, TgContact, TgDocument, TgFile,
     TgLocation, TgMessage, TgMessageReactionCountUpdated, TgMessageReactionUpdated, TgPhotoSize,
-    TgPoll, TgPollOption, TgReactionCount, TgReactionType, TgSticker, TgUpdate, TgUser, TgVenue,
-    TgVideo, TgVoice, TypingPayload, chat_kind_for_chat, format_bot_actor, format_telegram_place,
-    format_user_actor,
+    TgPoll, TgPollAnswer, TgPollOption, TgReactionCount, TgReactionType, TgSticker, TgUpdate,
+    TgUser, TgVenue, TgVideo, TgVoice, TypingPayload, chat_kind_for_chat, format_bot_actor,
+    format_telegram_place, format_user_actor,
 };
 
 /// Default Waist-2 body identifier for `body-telegram`.
@@ -224,6 +224,13 @@ struct MediaSourceSpec<'a> {
     default_filename: &'a str,
 }
 
+#[derive(Clone)]
+struct CachedTgPoll {
+    chat: TgChat,
+    message_id: i64,
+    options: Vec<String>,
+}
+
 /// Waist-2 `body-telegram` handler translating Telegram Bot API primitives.
 pub struct TelegramBody<T: TelegramTransport> {
     body_id: BodyId,
@@ -234,6 +241,7 @@ pub struct TelegramBody<T: TelegramTransport> {
     bot_user: Option<TgUser>,
     group_members: HashMap<i64, BTreeSet<ActorId>>,
     seeded_admin_chats: HashSet<i64>,
+    poll_cache: HashMap<String, CachedTgPoll>,
     echo_registry: EchoRegistry,
     barge_in: BargeInToken,
     held_actions: HashSet<ActionId>,
@@ -264,6 +272,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
             bot_user: None,
             group_members: HashMap::new(),
             seeded_admin_chats: HashSet::new(),
+            poll_cache: HashMap::new(),
             echo_registry: EchoRegistry::default(),
             barge_in: BargeInToken::new(),
             held_actions: HashSet::new(),
@@ -549,6 +558,13 @@ impl<T: TelegramTransport> TelegramBody<T> {
                 .map(|p| OutboundTelegramEvent::Percept(Box::new(p)))
                 .collect());
         }
+        if let Some(ref pa) = update.poll_answer {
+            return Ok(self
+                .translate_poll_answer(update.update_id, pa)?
+                .into_iter()
+                .map(|p| OutboundTelegramEvent::Percept(Box::new(p)))
+                .collect());
+        }
         if let Some(ref mcm) = update.my_chat_member {
             let status = &mcm.new_chat_member.status;
             if mcm.chat.chat_type != "private" && mcm.chat.chat_type != "channel" {
@@ -825,7 +841,15 @@ impl<T: TelegramTransport> TelegramBody<T> {
             payload_obj.insert("display_name".to_owned(), json!(display));
             payload_obj.insert("phone".to_owned(), json!(contact.phone_number));
         } else if let Some(ref poll) = msg.poll {
-            let options: Vec<&str> = poll.options.iter().map(|o| o.text.as_str()).collect();
+            let options: Vec<String> = poll.options.iter().map(|o| o.text.clone()).collect();
+            self.poll_cache.insert(
+                poll.id.clone(),
+                CachedTgPoll {
+                    chat: msg.chat.clone(),
+                    message_id: msg.message_id,
+                    options: options.clone(),
+                },
+            );
             payload_obj.insert("type".to_owned(), json!("poll_create"));
             payload_obj.insert("question".to_owned(), json!(poll.question));
             payload_obj.insert("options".to_owned(), json!(options));
@@ -1176,6 +1200,92 @@ impl<T: TelegramTransport> TelegramBody<T> {
 
         let headers =
             Waist2Headers::new(self.next_idempotency_key(&format!("react-count-{update_id}")));
+        Ok(Some(PerceptEmitParams::from_percept(headers, percept)))
+    }
+
+    fn translate_poll_answer(
+        &mut self,
+        update_id: i64,
+        pa: &TgPollAnswer,
+    ) -> Result<Option<PerceptEmitParams>, String> {
+        if self.is_self_user(pa.user.as_ref()) {
+            return Ok(None);
+        }
+        let cached = self.poll_cache.get(&pa.poll_id).cloned();
+        let (chat, poll_message_id, selected_options): (TgChat, String, Vec<String>) =
+            if let Some(c) = cached {
+                let selected = pa
+                    .option_ids
+                    .iter()
+                    .map(|&idx| {
+                        c.options
+                            .get(idx as usize)
+                            .cloned()
+                            .unwrap_or_else(|| idx.to_string())
+                    })
+                    .collect();
+                (c.chat, c.message_id.to_string(), selected)
+            } else {
+                let fallback_chat = pa.voter_chat.clone().unwrap_or_else(|| TgChat {
+                    id: pa.user.as_ref().map_or(0, |u| u.id),
+                    chat_type: "private".to_owned(),
+                    title: None,
+                    username: None,
+                    is_forum: None,
+                });
+                let selected = pa.option_ids.iter().map(ToString::to_string).collect();
+                (fallback_chat, pa.poll_id.clone(), selected)
+            };
+
+        let actor = if let Some(ref user) = pa.user {
+            resolve_tg_user_actor(user)
+        } else if let Some(ref vc) = pa.voter_chat {
+            ActorId::new(format!("tg:chat:{}", vc.id))
+        } else {
+            ActorId::new(format!("tg:chat:{}", chat.id))
+        };
+        let chat_kind = chat_kind_for_chat(&chat);
+        let sender_name = format_sender_name(pa.user.as_ref(), pa.voter_chat.as_ref());
+        let place = format_telegram_place(&chat, None);
+        let audience = self.build_audience(&chat, &actor);
+
+        let mut payload_obj = serde_json::Map::new();
+        payload_obj.insert("type".to_owned(), json!("poll_vote"));
+        payload_obj.insert(
+            "message_id".to_owned(),
+            json!(format!("{poll_message_id}:vote:{update_id}")),
+        );
+        payload_obj.insert("poll_message_id".to_owned(), json!(poll_message_id));
+        payload_obj.insert("selected_options".to_owned(), json!(selected_options));
+        payload_obj.insert("chat_kind".to_owned(), json!(chat_kind));
+        if chat_kind != "dm"
+            && let Some(ref title) = chat.title
+            && !title.is_empty()
+        {
+            payload_obj.insert("chat_title".to_owned(), json!(title));
+        }
+        if let Some(ref sname) = sender_name {
+            payload_obj.insert("sender_name".to_owned(), json!(sname));
+        }
+
+        let ts_ms = if self.clock_now_ms > 0 {
+            self.clock_now_ms
+        } else {
+            current_unix_ms()
+        };
+        let mut percept = Percept::minimal(
+            actor.clone(),
+            place.clone(),
+            audience,
+            Time::from_millis(ts_ms),
+            OpaquePayload::from_bytes(Value::Object(payload_obj).to_string().into_bytes()),
+        );
+        percept.origin_actor = Some(OriginActor::new(actor));
+        percept.taint = Taint::Untrusted;
+        percept.correlation_id = Some(CorrelationId::new(format!("tg-poll-{}", pa.poll_id)));
+        percept.channel = Some(ChannelId::new(place.as_str()));
+
+        let headers = Waist2Headers::new(self.next_idempotency_key(&format!("poll-{update_id}")));
         Ok(Some(PerceptEmitParams::from_percept(headers, percept)))
     }
 
