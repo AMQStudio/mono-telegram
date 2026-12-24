@@ -42,14 +42,19 @@ pub use types::{
     ApprovalPromptPayload, DEFAULT_TELEGRAM_SYSTEM_PLACE, DeletePayload, EditPayload, InlineButton,
     MediaAttachmentInput, MediaKind, MediaSource, OutboundMediaItem, PollKind, ReactPayload,
     SendButtonsPayload, SendMediaPayload, SendPollPayload, SendStickerPayload, SpeakPayload,
-    TELEGRAM_TEXT_CAP, TelegramTarget, TgApiResponse, TgAudio, TgCallbackQuery, TgChat,
-    TgChatAction, TgChatMember, TgDocument, TgFile, TgMessage, TgMessageReactionUpdated,
-    TgPhotoSize, TgReactionType, TgSticker, TgUpdate, TgUser, TgVideo, TgVoice, TypingPayload,
-    format_bot_actor, format_telegram_place, format_user_actor,
+    TELEGRAM_TEXT_CAP, TelegramTarget, TgAnimation, TgApiResponse, TgAudio, TgCallbackQuery,
+    TgChat, TgChatAction, TgChatMember, TgChatMemberUpdated, TgContact, TgDocument, TgFile,
+    TgLocation, TgMessage, TgMessageReactionCountUpdated, TgMessageReactionUpdated, TgPhotoSize,
+    TgPoll, TgPollOption, TgReactionCount, TgReactionType, TgSticker, TgUpdate, TgUser, TgVenue,
+    TgVideo, TgVoice, TypingPayload, chat_kind_for_chat, format_bot_actor, format_telegram_place,
+    format_user_actor,
 };
 
 /// Default Waist-2 body identifier for `body-telegram`.
 pub const DEFAULT_BODY_ID: &str = "body-telegram";
+
+/// Pending updates older than 12 hours are marked `history: true` and not answered.
+pub const OFFLINE_HISTORY_THRESHOLD_MS: u64 = 12 * 60 * 60 * 1_000;
 
 /// Resolves a Telegram sender to a Waist-2 [`ActorId`], honoring `raw_map` entries formatted
 /// as `username=actor_id,...` (case-insensitive, leading `@` optional) before falling back to
@@ -198,12 +203,14 @@ impl BlobStager for MemoryBlobStager {
 
 struct InboundMediaItem<'a> {
     kind: &'static str,
-    file_id: &'a str,
+    file_id: Option<&'a str>,
     slot: ModalitySlot,
     filename: Option<String>,
     mime_type: Option<String>,
-    declared_size: Option<u64>,
-    extra: Option<Value>,
+    seconds: Option<u32>,
+    is_sticker: bool,
+    sticker_emoji: Option<String>,
+    is_animated: bool,
 }
 
 struct MediaSourceSpec<'a> {
@@ -234,6 +241,7 @@ pub struct TelegramBody<T: TelegramTransport> {
     pending_approval_refs: HashMap<String, String>,
     pending_approval_order: VecDeque<String>,
     thresholds: HonestCueThresholds,
+    boot_timestamp_ms: u64,
     clock_now_ms: u64,
     next_key_seq: u64,
     blob_resolver: Option<Arc<dyn BlobResolver>>,
@@ -263,6 +271,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
             pending_approval_refs: HashMap::new(),
             pending_approval_order: VecDeque::new(),
             thresholds: HonestCueThresholds::default(),
+            boot_timestamp_ms: current_unix_ms(),
             clock_now_ms: 0,
             next_key_seq: 0,
             blob_resolver: None,
@@ -328,6 +337,22 @@ impl<T: TelegramTransport> TelegramBody<T> {
     /// Sets the virtual/clock timestamp used for receipts.
     pub fn set_now_ms(&mut self, now_ms: u64) {
         self.clock_now_ms = now_ms;
+    }
+
+    /// Overrides the connect timestamp used for the 12-hour history rule (useful in tests).
+    #[must_use]
+    pub const fn with_boot_timestamp_ms(mut self, boot_timestamp_ms: u64) -> Self {
+        self.boot_timestamp_ms = boot_timestamp_ms;
+        self
+    }
+
+    /// Returns `true` when `msg_timestamp_ms` is more than 12 hours older than boot.
+    #[must_use]
+    pub fn is_history_timestamp(&self, msg_timestamp_ms: u64) -> bool {
+        let threshold = self
+            .boot_timestamp_ms
+            .saturating_sub(OFFLINE_HISTORY_THRESHOLD_MS);
+        msg_timestamp_ms < threshold
     }
 
     /// Returns a reference to the underlying transport.
@@ -427,6 +452,9 @@ impl<T: TelegramTransport> TelegramBody<T> {
         if chat.chat_type == "private" {
             return Audience::new([sender.clone(), soul]);
         }
+        if chat.chat_type == "channel" {
+            return Audience::new([ActorId::new(format!("tg:chat:{}", chat.id)), soul]);
+        }
         self.ensure_group_admins_seeded(chat.id);
         let bot = self.bot_actor();
         let entry = self.group_members.entry(chat.id).or_default();
@@ -439,8 +467,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
     /// Translates one inbound Telegram [`TgUpdate`] into a Waist-2 `percept/emit` payload,
     /// returning `Ok(None)` for self-echoes and native `approval.prompt` callbacks.
     ///
-    /// Prefer [`Self::translate_update_event`] when handling both `percept/emit` and
-    /// `approval/resolve` outbound RPCs.
+    /// Prefer [`Self::translate_update_events`] when handling reactions, approvals, and channels.
     pub fn translate_update(
         &mut self,
         update: &TgUpdate,
@@ -452,35 +479,87 @@ impl<T: TelegramTransport> TelegramBody<T> {
         }
     }
 
-    /// Translates one inbound Telegram [`TgUpdate`] into either a Waist-2 `percept/emit`
-    /// or an `approval/resolve` request (for `monoharness:approval:*` inline button taps).
-    ///
-    /// Automatically suppresses self-echoes, answers `callback_query` taps via Telegram Bot API,
-    /// maintains non-empty group `audience` caches, and stages attachments `> 256 KiB` via `blob/put`.
+    /// Translates one inbound Telegram [`TgUpdate`] into the first resulting Waist-2 event.
     pub fn translate_update_event(
         &mut self,
         update: &TgUpdate,
         stager: Option<&mut dyn BlobStager>,
     ) -> Result<Option<OutboundTelegramEvent>, String> {
+        Ok(self
+            .translate_update_events(update, stager)?
+            .into_iter()
+            .next())
+    }
+
+    /// Translates one inbound Telegram [`TgUpdate`] into zero or more Waist-2 events
+    /// (`percept/emit` or `approval/resolve` for `monoharness:approval:*` inline button taps).
+    ///
+    /// Automatically suppresses self-echoes, answers `callback_query` taps via Telegram Bot API,
+    /// maintains non-empty group `audience` caches, and stages attachments `> 256 KiB` via `blob/put`.
+    pub fn translate_update_events(
+        &mut self,
+        update: &TgUpdate,
+        stager: Option<&mut dyn BlobStager>,
+    ) -> Result<Vec<OutboundTelegramEvent>, String> {
         if let Some(ref msg) = update.message {
             return Ok(self
                 .translate_message(update.update_id, msg, false, stager)?
-                .map(|p| OutboundTelegramEvent::Percept(Box::new(p))));
+                .into_iter()
+                .map(|p| OutboundTelegramEvent::Percept(Box::new(p)))
+                .collect());
         }
         if let Some(ref msg) = update.edited_message {
             return Ok(self
                 .translate_message(update.update_id, msg, true, stager)?
-                .map(|p| OutboundTelegramEvent::Percept(Box::new(p))));
+                .into_iter()
+                .map(|p| OutboundTelegramEvent::Percept(Box::new(p)))
+                .collect());
+        }
+        if let Some(ref msg) = update.channel_post {
+            return Ok(self
+                .translate_message(update.update_id, msg, false, stager)?
+                .into_iter()
+                .map(|p| OutboundTelegramEvent::Percept(Box::new(p)))
+                .collect());
+        }
+        if let Some(ref msg) = update.edited_channel_post {
+            return Ok(self
+                .translate_message(update.update_id, msg, true, stager)?
+                .into_iter()
+                .map(|p| OutboundTelegramEvent::Percept(Box::new(p)))
+                .collect());
         }
         if let Some(ref cq) = update.callback_query {
-            return self.translate_callback_query(update.update_id, cq);
+            return Ok(self
+                .translate_callback_query(update.update_id, cq)?
+                .into_iter()
+                .collect());
         }
         if let Some(ref mr) = update.message_reaction {
             return Ok(self
-                .translate_message_reaction(update.update_id, mr)?
-                .map(|p| OutboundTelegramEvent::Percept(Box::new(p))));
+                .translate_message_reactions(update.update_id, mr)?
+                .into_iter()
+                .map(|p| OutboundTelegramEvent::Percept(Box::new(p)))
+                .collect());
         }
-        Ok(None)
+        if let Some(ref mrc) = update.message_reaction_count {
+            return Ok(self
+                .translate_message_reaction_count(update.update_id, mrc)?
+                .into_iter()
+                .map(|p| OutboundTelegramEvent::Percept(Box::new(p)))
+                .collect());
+        }
+        if let Some(ref mcm) = update.my_chat_member {
+            let status = &mcm.new_chat_member.status;
+            if mcm.chat.chat_type != "private" && mcm.chat.chat_type != "channel" {
+                self.record_group_member(mcm.chat.id, resolve_tg_user_actor(&mcm.from));
+            }
+            eprintln!(
+                "telegram: bot membership in {} ({}) changed to {status}",
+                mcm.chat.id, mcm.chat.chat_type
+            );
+        }
+        Ok(Vec::new())
     }
 
     /// Marks a bound `approval.prompt` message as resolved (removing its binding and
@@ -567,7 +646,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
         update_id: i64,
         msg: &TgMessage,
         is_edited: bool,
-        mut stager: Option<&mut dyn BlobStager>,
+        stager: Option<&mut dyn BlobStager>,
     ) -> Result<Option<PerceptEmitParams>, String> {
         if self.is_self_user(msg.from.as_ref()) {
             return Ok(None);
@@ -576,6 +655,13 @@ impl<T: TelegramTransport> TelegramBody<T> {
         if !is_edited && self.echo_registry.is_self_echo(&msg_pid) {
             return Ok(None);
         }
+
+        let ts_ms = u64::try_from(msg.edit_date.unwrap_or(msg.date).max(0))
+            .unwrap_or(0)
+            .saturating_mul(1_000);
+        let is_history = self.is_history_timestamp(ts_ms);
+        let is_channel = msg.chat.chat_type == "channel";
+        let chat_kind = chat_kind_for_chat(&msg.chat);
 
         let place = format_telegram_place(&msg.chat, msg.message_thread_id);
         let actor = if let Some(ref user) = msg.from {
@@ -587,7 +673,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
         };
 
         // Update group membership cache from reply_to / new_chat_members / left_chat_member.
-        if msg.chat.chat_type != "private" {
+        if msg.chat.chat_type != "private" && !is_channel {
             if let Some(ref reply) = msg.reply_to_message
                 && let Some(ref reply_user) = reply.from
             {
@@ -611,20 +697,22 @@ impl<T: TelegramTransport> TelegramBody<T> {
         let mut addressees = Vec::new();
         let mut named = Vec::new();
         let soul_actor = ActorId::new("soul");
-        if msg.chat.chat_type == "private" {
-            addressees.push(soul_actor.clone());
-        }
-        if let (Some(txt), Some(bot)) = (&text, &self.bot_user)
-            && let Some(ref uname) = bot.username
-            && txt
-                .to_ascii_lowercase()
-                .contains(&format!("@{}", uname.to_ascii_lowercase()))
-        {
-            let bot_actor = self.bot_actor();
-            addressees.push(bot_actor.clone());
-            named.push(bot_actor);
-            if !addressees.contains(&soul_actor) {
+        if !is_history && !is_channel {
+            if msg.chat.chat_type == "private" {
                 addressees.push(soul_actor.clone());
+            }
+            if let (Some(txt), Some(bot)) = (&text, &self.bot_user)
+                && let Some(ref uname) = bot.username
+                && txt
+                    .to_ascii_lowercase()
+                    .contains(&format!("@{}", uname.to_ascii_lowercase()))
+            {
+                let bot_actor = self.bot_actor();
+                addressees.push(bot_actor.clone());
+                named.push(bot_actor);
+                if !addressees.contains(&soul_actor) {
+                    addressees.push(soul_actor.clone());
+                }
             }
         }
 
@@ -632,6 +720,11 @@ impl<T: TelegramTransport> TelegramBody<T> {
             .reply_to_message
             .as_ref()
             .map(|r| r.message_id.to_string());
+        let quoted_text = msg
+            .reply_to_message
+            .as_ref()
+            .and_then(|r| r.text.as_deref().or(r.caption.as_deref()))
+            .map(ToOwned::to_owned);
         let reply_to_bot = msg
             .reply_to_message
             .as_ref()
@@ -640,7 +733,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
                 .as_deref()
                 .and_then(|pid| self.echo_registry.resolve_reply_to(pid))
                 .is_some();
-        if reply_to_bot && !addressees.contains(&soul_actor) {
+        if !is_history && !is_channel && reply_to_bot && !addressees.contains(&soul_actor) {
             addressees.push(soul_actor);
         }
         let correlation_id = reply_to_pid
@@ -649,195 +742,107 @@ impl<T: TelegramTransport> TelegramBody<T> {
             .map(|rec| CorrelationId::new(rec.action_id.as_str()))
             .or_else(|| Some(CorrelationId::new(format!("tg-msg-{}", msg.message_id))));
 
+        let sender_name = format_sender_name(msg.from.as_ref(), msg.sender_chat.as_ref());
         let mut attachment_handles: Vec<AttachmentHandle> = Vec::new();
-        let mut attachment_meta: Vec<Value> = Vec::new();
-
-        // Collect all media items present on the message.
-        let mut raw_items: Vec<InboundMediaItem<'_>> = Vec::new();
-
-        if let Some(ref photos) = msg.photo
-            && let Some(best) = photos.iter().max_by_key(|p| {
-                p.file_size
-                    .unwrap_or_else(|| u64::from(p.width) * u64::from(p.height))
-            })
-        {
-            raw_items.push(InboundMediaItem {
-                kind: "photo",
-                file_id: &best.file_id,
-                slot: ModalitySlot::Image,
-                filename: None,
-                mime_type: Some("image/jpeg".to_owned()),
-                declared_size: best.file_size,
-                extra: Some(json!({ "width": best.width, "height": best.height })),
-            });
-        }
-        if let Some(ref doc) = msg.document {
-            raw_items.push(InboundMediaItem {
-                kind: "document",
-                file_id: &doc.file_id,
-                slot: ModalitySlot::SensorBlob,
-                filename: doc.file_name.clone(),
-                mime_type: doc.mime_type.clone(),
-                declared_size: doc.file_size,
-                extra: None,
-            });
-        }
-        if let Some(ref vid) = msg.video {
-            raw_items.push(InboundMediaItem {
-                kind: "video",
-                file_id: &vid.file_id,
-                slot: ModalitySlot::Video,
-                filename: vid.file_name.clone(),
-                mime_type: vid.mime_type.clone(),
-                declared_size: vid.file_size,
-                extra: Some(
-                    json!({ "duration": vid.duration, "width": vid.width, "height": vid.height }),
-                ),
-            });
-        }
-        if let Some(ref aud) = msg.audio {
-            raw_items.push(InboundMediaItem {
-                kind: "audio",
-                file_id: &aud.file_id,
-                slot: ModalitySlot::AudioVoice,
-                filename: aud.file_name.clone(),
-                mime_type: aud.mime_type.clone(),
-                declared_size: aud.file_size,
-                extra: Some(
-                    json!({ "duration": aud.duration, "title": aud.title, "performer": aud.performer }),
-                ),
-            });
-        }
-        if let Some(ref voice) = msg.voice {
-            raw_items.push(InboundMediaItem {
-                kind: "voice",
-                file_id: &voice.file_id,
-                slot: ModalitySlot::AudioVoice,
-                filename: Some("voice.ogg".to_owned()),
-                mime_type: voice
-                    .mime_type
-                    .clone()
-                    .or_else(|| Some("audio/ogg".to_owned())),
-                declared_size: voice.file_size,
-                extra: Some(json!({ "duration": voice.duration })),
-            });
-        }
-
-        let mut sticker_json: Option<Value> = None;
-        if let Some(ref sticker) = msg.sticker {
-            let st_val = json!({
-                "file_id": sticker.file_id,
-                "emoji": sticker.emoji,
-                "set_name": sticker.set_name,
-                "is_animated": sticker.is_animated,
-                "is_video": sticker.is_video,
-                "width": sticker.width,
-                "height": sticker.height,
-            });
-            sticker_json = Some(st_val.clone());
-            raw_items.push(InboundMediaItem {
-                kind: "sticker",
-                file_id: &sticker.file_id,
-                slot: ModalitySlot::Image,
-                filename: Some("sticker.webp".to_owned()),
-                mime_type: Some("image/webp".to_owned()),
-                declared_size: sticker.file_size,
-                extra: Some(st_val),
-            });
-        }
-
-        for item in raw_items {
-            let mut item_obj = serde_json::Map::new();
-            item_obj.insert("kind".to_owned(), json!(item.kind));
-            item_obj.insert("file_id".to_owned(), json!(item.file_id));
-            if let Some(ref name) = item.filename {
-                item_obj.insert("filename".to_owned(), json!(name));
-            }
-            if let Some(ref mime) = item.mime_type {
-                item_obj.insert("mime_type".to_owned(), json!(mime));
-            }
-            if let Some(sz) = item.declared_size {
-                item_obj.insert("file_size".to_owned(), json!(sz));
-            }
-            if let Some(ex) = item.extra {
-                item_obj.insert("meta".to_owned(), ex);
-            }
-
-            if !self.transport.is_offline()
-                && let Ok(bytes) = self.transport.download_file(item.file_id)
-                && !bytes.is_empty()
-            {
-                let byte_len = bytes.len() as u64;
-                item_obj.insert("byte_len".to_owned(), json!(byte_len));
-                if bytes.len() > MAX_INLINE_ATTACHMENT_BYTES || bytes.len() > INLINE_RAW_MEDIA_CAP {
-                    if let Some(stager_ref) = stager.as_deref_mut() {
-                        let staged = stager_ref.stage_blob(
-                            &bytes,
-                            item.mime_type.as_deref(),
-                            Some(actor.as_str()),
-                        )?;
-                        item_obj.insert("blob_ref".to_owned(), json!(staged.blob_ref));
-                        item_obj.insert("sha256".to_owned(), json!(staged.sha256));
-                        attachment_handles.push(AttachmentHandle {
-                            handle_id: staged.blob_ref,
-                            modality_slot: item.slot,
-                            byte_len,
-                            expires_at_ms: staged.expires_at_ms,
-                            embed_model_ver: String::new(),
-                            filename: None,
-                        });
-                    } else {
-                        return Err(format!(
-                            "attachment '{}' ({byte_len} bytes) exceeds 256 KiB inline cap and no blob/put stager is configured",
-                            item.file_id
-                        ));
-                    }
-                } else {
-                    item_obj.insert(
-                        "bytes_base64".to_owned(),
-                        json!(BASE64_STANDARD.encode(&bytes)),
-                    );
-                }
-            }
-
-            attachment_meta.push(Value::Object(item_obj));
-        }
-
         let mut payload_obj = serde_json::Map::new();
-        payload_obj.insert(
-            "kind".to_owned(),
-            json!(if is_edited {
-                "edited_message"
+        payload_obj.insert("message_id".to_owned(), json!(msg_pid));
+        payload_obj.insert("chat_kind".to_owned(), json!(chat_kind));
+        if chat_kind != "dm"
+            && let Some(ref title) = msg.chat.title
+            && !title.is_empty()
+        {
+            payload_obj.insert("chat_title".to_owned(), json!(title));
+        }
+        if let Some(ref sname) = sender_name {
+            payload_obj.insert("sender_name".to_owned(), json!(sname));
+        }
+        if let Some(ref rid) = reply_to_pid {
+            payload_obj.insert("reply_to_message_id".to_owned(), json!(rid));
+        }
+        if let Some(ref qt) = quoted_text {
+            payload_obj.insert("quoted_text".to_owned(), json!(qt));
+        }
+        if is_history {
+            payload_obj.insert("history".to_owned(), json!(true));
+        }
+
+        if is_edited {
+            payload_obj.insert("type".to_owned(), json!("edit"));
+            payload_obj.insert("target_message_id".to_owned(), json!(msg_pid));
+            payload_obj.insert("text".to_owned(), json!(text.as_deref().unwrap_or("")));
+        } else if let Some(primary_item) = pick_primary_media_item(msg) {
+            let media_meta = fetch_inbound_media(
+                &mut self.transport,
+                &primary_item,
+                is_history,
+                &actor,
+                stager,
+                &mut attachment_handles,
+            )?;
+            if primary_item.is_sticker {
+                payload_obj.insert("type".to_owned(), json!("sticker"));
+                payload_obj.insert("is_animated".to_owned(), json!(primary_item.is_animated));
+                if let Some(ref emoji) = primary_item.sticker_emoji {
+                    payload_obj.insert("emoji".to_owned(), json!(emoji));
+                }
+                if let Some(ref mime) = primary_item.mime_type {
+                    payload_obj.insert("mime_type".to_owned(), json!(mime));
+                }
+                payload_obj.insert("media".to_owned(), media_meta);
             } else {
-                "message"
-            }),
-        );
-        payload_obj.insert("message_id".to_owned(), json!(msg.message_id));
-        payload_obj.insert("chat_id".to_owned(), json!(msg.chat.id));
-        payload_obj.insert("chat_type".to_owned(), json!(msg.chat.chat_type));
-        if let Some(tid) = msg.message_thread_id {
-            payload_obj.insert("message_thread_id".to_owned(), json!(tid));
-        }
-        if let Some(ref mgid) = msg.media_group_id {
-            payload_obj.insert("media_group_id".to_owned(), json!(mgid));
-        }
-        if let Some(ref rid) = msg.reply_to_message {
-            payload_obj.insert("reply_to_message_id".to_owned(), json!(rid.message_id));
-        }
-        if let Some(ref txt) = text {
-            payload_obj.insert("text".to_owned(), json!(txt));
-        }
-        if let Some(st) = sticker_json {
-            payload_obj.insert("sticker".to_owned(), st);
-        }
-        if !attachment_meta.is_empty() {
-            payload_obj.insert("attachments".to_owned(), Value::Array(attachment_meta));
+                payload_obj.insert("type".to_owned(), json!("media"));
+                payload_obj.insert("kind".to_owned(), json!(primary_item.kind));
+                if let Some(ref cap) = msg.caption {
+                    payload_obj.insert("caption".to_owned(), json!(cap));
+                }
+                if let Some(ref fname) = primary_item.filename {
+                    payload_obj.insert("filename".to_owned(), json!(fname));
+                }
+                if let Some(ref mime) = primary_item.mime_type {
+                    payload_obj.insert("mime_type".to_owned(), json!(mime));
+                }
+                if let Some(secs) = primary_item.seconds {
+                    payload_obj.insert("seconds".to_owned(), json!(secs));
+                }
+                payload_obj.insert("media".to_owned(), media_meta);
+            }
+        } else if let Some(ref venue) = msg.venue {
+            payload_obj.insert("type".to_owned(), json!("location"));
+            payload_obj.insert("latitude".to_owned(), json!(venue.location.latitude));
+            payload_obj.insert("longitude".to_owned(), json!(venue.location.longitude));
+            payload_obj.insert("name".to_owned(), json!(venue.title));
+            payload_obj.insert("address".to_owned(), json!(venue.address));
+        } else if let Some(ref loc) = msg.location {
+            payload_obj.insert("type".to_owned(), json!("location"));
+            payload_obj.insert("latitude".to_owned(), json!(loc.latitude));
+            payload_obj.insert("longitude".to_owned(), json!(loc.longitude));
+        } else if let Some(ref contact) = msg.contact {
+            let display = match contact.last_name.as_deref().filter(|s| !s.is_empty()) {
+                Some(last) => format!("{} {last}", contact.first_name),
+                None => contact.first_name.clone(),
+            };
+            payload_obj.insert("type".to_owned(), json!("contact"));
+            payload_obj.insert("display_name".to_owned(), json!(display));
+            payload_obj.insert("phone".to_owned(), json!(contact.phone_number));
+        } else if let Some(ref poll) = msg.poll {
+            let options: Vec<&str> = poll.options.iter().map(|o| o.text.as_str()).collect();
+            payload_obj.insert("type".to_owned(), json!("poll_create"));
+            payload_obj.insert("question".to_owned(), json!(poll.question));
+            payload_obj.insert("options".to_owned(), json!(options));
+            payload_obj.insert(
+                "selectable_count".to_owned(),
+                json!(if poll.allows_multiple_answers {
+                    options.len().max(1)
+                } else {
+                    1
+                }),
+            );
+        } else {
+            payload_obj.insert("type".to_owned(), json!("text"));
+            payload_obj.insert("text".to_owned(), json!(text.as_deref().unwrap_or("")));
         }
 
         let payload_bytes = Value::Object(payload_obj).to_string().into_bytes();
-        let ts_ms = u64::try_from(msg.edit_date.unwrap_or(msg.date).max(0))
-            .unwrap_or(0)
-            .saturating_mul(1_000);
         let text_len = text.as_ref().map(|t| t.len() as u64);
 
         let mut percept = Percept::minimal(
@@ -1001,14 +1006,21 @@ impl<T: TelegramTransport> TelegramBody<T> {
         ))))
     }
 
-    fn translate_message_reaction(
+    fn translate_message_reactions(
         &mut self,
         update_id: i64,
         mr: &TgMessageReactionUpdated,
-    ) -> Result<Option<PerceptEmitParams>, String> {
+    ) -> Result<Vec<PerceptEmitParams>, String> {
         if self.is_self_user(mr.user.as_ref()) {
-            return Ok(None);
+            return Ok(Vec::new());
         }
+
+        let ts_ms = u64::try_from(mr.date.max(0))
+            .unwrap_or(0)
+            .saturating_mul(1_000);
+        let is_history = self.is_history_timestamp(ts_ms);
+        let chat_kind = chat_kind_for_chat(&mr.chat);
+        let sender_name = format_sender_name(mr.user.as_ref(), mr.actor_chat.as_ref());
 
         let actor = if let Some(ref user) = mr.user {
             resolve_tg_user_actor(user)
@@ -1031,14 +1043,14 @@ impl<T: TelegramTransport> TelegramBody<T> {
             .iter()
             .map(TgReactionType::as_label)
             .collect();
-        let added: Vec<String> = new_labels
-            .iter()
-            .filter(|x| !old_labels.contains(x))
-            .cloned()
-            .collect();
         let removed: Vec<String> = old_labels
             .iter()
             .filter(|x| !new_labels.contains(x))
+            .cloned()
+            .collect();
+        let added: Vec<String> = new_labels
+            .iter()
+            .filter(|x| !old_labels.contains(x))
             .cloned()
             .collect();
 
@@ -1053,32 +1065,117 @@ impl<T: TelegramTransport> TelegramBody<T> {
                 )))
             });
 
-        let payload_val = json!({
-            "kind": "message_reaction",
-            "message_id": mr.message_id,
-            "chat_id": mr.chat.id,
-            "added": added,
-            "removed": removed,
-            "old_reaction": old_labels,
-            "new_reaction": new_labels,
-        });
+        let target_id = mr.message_id.to_string();
+        let mut events: Vec<(String, bool)> = Vec::new();
+        for emoji in added {
+            events.push((emoji, false));
+        }
+        for emoji in removed {
+            events.push((emoji, true));
+        }
 
-        let ts_ms = u64::try_from(mr.date.max(0))
+        let mut out = Vec::with_capacity(events.len());
+        for (idx, (emoji, is_removed)) in events.into_iter().enumerate() {
+            let mut payload_obj = serde_json::Map::new();
+            payload_obj.insert("type".to_owned(), json!("reaction"));
+            payload_obj.insert(
+                "message_id".to_owned(),
+                json!(format!("{target_id}:react:{update_id}:{idx}")),
+            );
+            payload_obj.insert("target_message_id".to_owned(), json!(target_id));
+            payload_obj.insert("emoji".to_owned(), json!(emoji));
+            payload_obj.insert("removed".to_owned(), json!(is_removed));
+            payload_obj.insert("chat_kind".to_owned(), json!(chat_kind));
+            if chat_kind != "dm"
+                && let Some(ref title) = mr.chat.title
+                && !title.is_empty()
+            {
+                payload_obj.insert("chat_title".to_owned(), json!(title));
+            }
+            if let Some(ref sname) = sender_name {
+                payload_obj.insert("sender_name".to_owned(), json!(sname));
+            }
+            if is_history {
+                payload_obj.insert("history".to_owned(), json!(true));
+            }
+
+            let mut percept = Percept::minimal(
+                actor.clone(),
+                place.clone(),
+                audience.clone(),
+                Time::from_millis(ts_ms),
+                OpaquePayload::from_bytes(Value::Object(payload_obj).to_string().into_bytes()),
+            );
+            percept.origin_actor = Some(OriginActor::new(actor.clone()));
+            percept.taint = Taint::Untrusted;
+            percept.correlation_id = correlation_id.clone();
+            percept.channel = Some(ChannelId::new(place.as_str()));
+
+            let headers =
+                Waist2Headers::new(self.next_idempotency_key(&format!("react-{update_id}-{idx}")));
+            out.push(PerceptEmitParams::from_percept(headers, percept));
+        }
+        Ok(out)
+    }
+
+    fn translate_message_reaction_count(
+        &mut self,
+        update_id: i64,
+        mrc: &TgMessageReactionCountUpdated,
+    ) -> Result<Option<PerceptEmitParams>, String> {
+        let ts_ms = u64::try_from(mrc.date.max(0))
             .unwrap_or(0)
             .saturating_mul(1_000);
+        let is_history = self.is_history_timestamp(ts_ms);
+        let chat_kind = chat_kind_for_chat(&mrc.chat);
+        let actor = ActorId::new(format!("tg:chat:{}", mrc.chat.id));
+        let place = format_telegram_place(&mrc.chat, None);
+        let audience = self.build_audience(&mrc.chat, &actor);
+        let target_id = mrc.message_id.to_string();
+        let counts: Vec<Value> = mrc
+            .reactions
+            .iter()
+            .map(|r| json!({ "emoji": r.reaction_type.as_label(), "count": r.total_count }))
+            .collect();
+
+        let mut payload_obj = serde_json::Map::new();
+        payload_obj.insert("type".to_owned(), json!("reaction"));
+        payload_obj.insert(
+            "message_id".to_owned(),
+            json!(format!("{target_id}:counts:{update_id}")),
+        );
+        payload_obj.insert("target_message_id".to_owned(), json!(target_id));
+        payload_obj.insert("emoji".to_owned(), json!(""));
+        payload_obj.insert("removed".to_owned(), json!(false));
+        payload_obj.insert("counts".to_owned(), Value::Array(counts));
+        payload_obj.insert("chat_kind".to_owned(), json!(chat_kind));
+        if chat_kind != "dm"
+            && let Some(ref title) = mrc.chat.title
+            && !title.is_empty()
+        {
+            payload_obj.insert("chat_title".to_owned(), json!(title));
+        }
+        if is_history {
+            payload_obj.insert("history".to_owned(), json!(true));
+        }
+
         let mut percept = Percept::minimal(
             actor.clone(),
             place.clone(),
             audience,
             Time::from_millis(ts_ms),
-            OpaquePayload::from_bytes(payload_val.to_string().into_bytes()),
+            OpaquePayload::from_bytes(Value::Object(payload_obj).to_string().into_bytes()),
         );
         percept.origin_actor = Some(OriginActor::new(actor));
         percept.taint = Taint::Untrusted;
-        percept.correlation_id = correlation_id;
+        percept.correlation_id = Some(CorrelationId::new(format!(
+            "tg-react-count-{}-{}",
+            mrc.chat.id, mrc.message_id
+        )));
         percept.channel = Some(ChannelId::new(place.as_str()));
 
-        let headers = Waist2Headers::new(self.next_idempotency_key(&format!("react-{update_id}")));
+        let headers =
+            Waist2Headers::new(self.next_idempotency_key(&format!("react-count-{update_id}")));
         Ok(Some(PerceptEmitParams::from_percept(headers, percept)))
     }
 
@@ -2299,6 +2396,194 @@ impl<T: TelegramTransport> TelegramBody<T> {
             ),
         }
     }
+}
+
+fn format_sender_name(user: Option<&TgUser>, sender_chat: Option<&TgChat>) -> Option<String> {
+    if let Some(u) = user {
+        let name = match u.last_name.as_deref().filter(|s| !s.is_empty()) {
+            Some(last) if !u.first_name.is_empty() => format!("{} {last}", u.first_name),
+            Some(last) => last.to_owned(),
+            None => u.first_name.clone(),
+        };
+        if !name.is_empty() {
+            return Some(name);
+        }
+    }
+    sender_chat
+        .and_then(|c| c.title.as_deref())
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+fn pick_primary_media_item(msg: &TgMessage) -> Option<InboundMediaItem<'_>> {
+    if let Some(ref sticker) = msg.sticker {
+        let is_animated = sticker.is_animated || sticker.is_video;
+        // Animated (.tgs) and video (.webm) stickers cannot render in an <img>, so use the static thumbnail.
+        let (file_id, filename) = if is_animated {
+            (
+                sticker.thumbnail.as_ref().map(|t| t.file_id.as_str()),
+                Some("sticker-thumb.webp".to_owned()),
+            )
+        } else {
+            (
+                Some(sticker.file_id.as_str()),
+                Some("sticker.webp".to_owned()),
+            )
+        };
+        return Some(InboundMediaItem {
+            kind: "sticker",
+            file_id,
+            slot: ModalitySlot::Image,
+            filename,
+            mime_type: Some("image/webp".to_owned()),
+            seconds: None,
+            is_sticker: true,
+            sticker_emoji: sticker.emoji.clone(),
+            is_animated,
+        });
+    }
+    if let Some(ref photos) = msg.photo
+        && let Some(best) = photos.iter().max_by_key(|p| {
+            p.file_size
+                .unwrap_or_else(|| u64::from(p.width) * u64::from(p.height))
+        })
+    {
+        return Some(InboundMediaItem {
+            kind: "image",
+            file_id: Some(&best.file_id),
+            slot: ModalitySlot::Image,
+            filename: None,
+            mime_type: Some("image/jpeg".to_owned()),
+            seconds: None,
+            is_sticker: false,
+            sticker_emoji: None,
+            is_animated: false,
+        });
+    }
+    if let Some(ref anim) = msg.animation {
+        return Some(InboundMediaItem {
+            kind: "gif",
+            file_id: Some(&anim.file_id),
+            slot: ModalitySlot::Video,
+            filename: anim.file_name.clone(),
+            mime_type: anim
+                .mime_type
+                .clone()
+                .or_else(|| Some("video/mp4".to_owned())),
+            seconds: (anim.duration > 0).then_some(anim.duration),
+            is_sticker: false,
+            sticker_emoji: None,
+            is_animated: false,
+        });
+    }
+    if let Some(ref vid) = msg.video {
+        return Some(InboundMediaItem {
+            kind: "video",
+            file_id: Some(&vid.file_id),
+            slot: ModalitySlot::Video,
+            filename: vid.file_name.clone(),
+            mime_type: vid.mime_type.clone(),
+            seconds: (vid.duration > 0).then_some(vid.duration),
+            is_sticker: false,
+            sticker_emoji: None,
+            is_animated: false,
+        });
+    }
+    if let Some(ref voice) = msg.voice {
+        return Some(InboundMediaItem {
+            kind: "voice",
+            file_id: Some(&voice.file_id),
+            slot: ModalitySlot::AudioVoice,
+            filename: Some("voice.ogg".to_owned()),
+            mime_type: voice
+                .mime_type
+                .clone()
+                .or_else(|| Some("audio/ogg".to_owned())),
+            seconds: (voice.duration > 0).then_some(voice.duration),
+            is_sticker: false,
+            sticker_emoji: None,
+            is_animated: false,
+        });
+    }
+    if let Some(ref aud) = msg.audio {
+        return Some(InboundMediaItem {
+            kind: "audio",
+            file_id: Some(&aud.file_id),
+            slot: ModalitySlot::AudioVoice,
+            filename: aud.file_name.clone(),
+            mime_type: aud.mime_type.clone(),
+            seconds: (aud.duration > 0).then_some(aud.duration),
+            is_sticker: false,
+            sticker_emoji: None,
+            is_animated: false,
+        });
+    }
+    if let Some(ref doc) = msg.document {
+        return Some(InboundMediaItem {
+            kind: "document",
+            file_id: Some(&doc.file_id),
+            slot: ModalitySlot::SensorBlob,
+            filename: doc.file_name.clone(),
+            mime_type: doc.mime_type.clone(),
+            seconds: None,
+            is_sticker: false,
+            sticker_emoji: None,
+            is_animated: false,
+        });
+    }
+    None
+}
+
+fn fetch_inbound_media<T: TelegramTransport>(
+    transport: &mut T,
+    item: &InboundMediaItem<'_>,
+    skip_download: bool,
+    actor: &ActorId,
+    stager: Option<&mut dyn BlobStager>,
+    attachment_handles: &mut Vec<AttachmentHandle>,
+) -> Result<Value, String> {
+    if skip_download || transport.is_offline() {
+        return Ok(json!({ "custody": "metadata_only" }));
+    }
+    let Some(file_id) = item.file_id else {
+        return Ok(json!({ "custody": "metadata_only" }));
+    };
+    let Ok(bytes) = transport.download_file(file_id) else {
+        return Ok(json!({ "custody": "metadata_only" }));
+    };
+    if bytes.is_empty() {
+        return Ok(json!({ "custody": "metadata_only" }));
+    }
+    let byte_len = bytes.len() as u64;
+    if bytes.len() > MAX_INLINE_ATTACHMENT_BYTES || bytes.len() > INLINE_RAW_MEDIA_CAP {
+        if let Some(stager_ref) = stager {
+            let staged =
+                stager_ref.stage_blob(&bytes, item.mime_type.as_deref(), Some(actor.as_str()))?;
+            attachment_handles.push(AttachmentHandle {
+                handle_id: staged.blob_ref.clone(),
+                modality_slot: item.slot,
+                byte_len,
+                expires_at_ms: staged.expires_at_ms,
+                embed_model_ver: String::new(),
+                filename: item.filename.clone(),
+            });
+            return Ok(json!({
+                "custody": "blob_ref",
+                "blob_ref": staged.blob_ref,
+                "sha256": staged.sha256,
+                "byte_len": byte_len,
+            }));
+        }
+        return Err(format!(
+            "attachment '{file_id}' ({byte_len} bytes) exceeds 256 KiB inline cap and no blob/put stager is configured"
+        ));
+    }
+    Ok(json!({
+        "custody": "inline_base64",
+        "sha256": monoharness_body_sdk::sha256_hex(&bytes),
+        "byte_len": byte_len,
+        "bytes_base64": BASE64_STANDARD.encode(&bytes),
+    }))
 }
 
 fn current_unix_ms() -> u64 {

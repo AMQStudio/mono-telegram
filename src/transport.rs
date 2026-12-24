@@ -728,7 +728,16 @@ impl TelegramTransport for LiveTelegramTransport {
     ) -> Result<Vec<TgUpdate>, String> {
         let mut body = json!({
             "timeout": timeout_secs,
-            "allowed_updates": ["message", "edited_message", "callback_query", "message_reaction"]
+            "allowed_updates": [
+                "message",
+                "edited_message",
+                "channel_post",
+                "edited_channel_post",
+                "callback_query",
+                "message_reaction",
+                "message_reaction_count",
+                "my_chat_member"
+            ]
         });
         if let Some(off) = offset {
             body["offset"] = json!(off);

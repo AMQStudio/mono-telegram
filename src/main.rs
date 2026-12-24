@@ -290,56 +290,63 @@ fn run_live(args: CliArgs, token: String) -> Result<(), String> {
                             offset = Some(upd.update_id.saturating_add(1));
                             let translated = {
                                 let mut guard = body_poll.lock().expect("body lock");
-                                guard.translate_update_event(&upd, Some(&mut stager_poll))
+                                guard.translate_update_events(&upd, Some(&mut stager_poll))
                             };
                             match translated {
-                                Ok(Some(OutboundTelegramEvent::Percept(percept_params))) => {
-                                    if let Err(err) = rpc_poll.call_blocking(|b| {
-                                        monoharness_body_sdk::Waist2Request::new(
-                                            Some(b.next_rpc_id()),
-                                            monoharness_body_sdk::Waist2Method::PerceptEmit,
-                                            *percept_params,
-                                        )
-                                    }) {
-                                        eprintln!("body-telegram percept/emit failed: {err}");
-                                    }
-                                }
-                                Ok(Some(OutboundTelegramEvent::ApprovalResolve(outbound))) => {
-                                    let action_id = outbound.params.action_id.as_str().to_owned();
-                                    let approved = outbound.params.approved;
-                                    let resolver = outbound.params.resolver.clone();
-                                    match rpc_poll.call_blocking(|b| {
-                                        monoharness_body_sdk::Waist2Request::new(
-                                            Some(b.next_rpc_id()),
-                                            monoharness_body_sdk::Waist2Method::ApprovalResolve,
-                                            outbound.params,
-                                        )
-                                    }) {
-                                        Ok(val) => {
-                                            match serde_json::from_value::<ApprovalResolveResult>(val) {
-                                                Ok(res) if res.applied => {
-                                                    let mut guard =
-                                                        body_poll.lock().expect("body lock");
-                                                    guard.mark_approval_resolved(
-                                                        &action_id,
-                                                        approved,
-                                                        &resolver,
-                                                    );
+                                Ok(events) => {
+                                    for ev in events {
+                                        match ev {
+                                            OutboundTelegramEvent::Percept(percept_params) => {
+                                                if let Err(err) = rpc_poll.call_blocking(|b| {
+                                                    monoharness_body_sdk::Waist2Request::new(
+                                                        Some(b.next_rpc_id()),
+                                                        monoharness_body_sdk::Waist2Method::PerceptEmit,
+                                                        *percept_params,
+                                                    )
+                                                }) {
+                                                    eprintln!("body-telegram percept/emit failed: {err}");
                                                 }
-                                                Ok(_) => {}
-                                                Err(err) => {
-                                                    eprintln!(
-                                                        "body-telegram invalid approval/resolve result: {err}"
-                                                    );
+                                            }
+                                            OutboundTelegramEvent::ApprovalResolve(outbound) => {
+                                                let action_id =
+                                                    outbound.params.action_id.as_str().to_owned();
+                                                let approved = outbound.params.approved;
+                                                let resolver = outbound.params.resolver.clone();
+                                                match rpc_poll.call_blocking(|b| {
+                                                    monoharness_body_sdk::Waist2Request::new(
+                                                        Some(b.next_rpc_id()),
+                                                        monoharness_body_sdk::Waist2Method::ApprovalResolve,
+                                                        outbound.params,
+                                                    )
+                                                }) {
+                                                    Ok(val) => {
+                                                        match serde_json::from_value::<ApprovalResolveResult>(val) {
+                                                            Ok(res) if res.applied => {
+                                                                let mut guard = body_poll
+                                                                    .lock()
+                                                                    .expect("body lock");
+                                                                guard.mark_approval_resolved(
+                                                                    &action_id,
+                                                                    approved,
+                                                                    &resolver,
+                                                                );
+                                                            }
+                                                            Ok(_) => {}
+                                                            Err(err) => {
+                                                                eprintln!(
+                                                                    "body-telegram invalid approval/resolve result: {err}"
+                                                                );
+                                                            }
+                                                        }
+                                                    }
+                                                    Err(err) => {
+                                                        eprintln!("body-telegram approval/resolve failed: {err}");
+                                                    }
                                                 }
                                             }
                                         }
-                                        Err(err) => {
-                                            eprintln!("body-telegram approval/resolve failed: {err}");
-                                        }
                                     }
                                 }
-                                Ok(None) => {}
                                 Err(err) => {
                                     eprintln!("body-telegram translate_update error: {err}");
                                 }

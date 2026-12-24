@@ -1,3 +1,7 @@
+# History limit: the Telegram Bot API gives no chat history and keeps pending getUpdates
+# for at most 24 hours. Pending updates older than 12 hours are marked history: true.
+# Channels (channel_post, edited_channel_post) are read-only where the bot is admin.
+
 [contributes.capabilities."approval.prompt"]
 kind = "write"
 spill = false

@@ -117,7 +117,7 @@
     "en": {
       "display_name": "Telegram",
       "summary": "Talk with your assistant in Telegram private chats and groups.",
-      "description": "Lets people reach the assistant where they already chat: send and receive messages, reactions, polls, media and stickers, with typing indicators and inline approvals.",
+      "description": "Lets people reach the assistant where they already chat: send and receive messages, reactions, polls, media and stickers, with typing indicators, inline approvals, and read-only channel posts (where the bot is admin). Note: the Telegram Bot API gives no chat history; Telegram keeps pending getUpdates for at most 24 hours.",
       "setup_guidance": "Create a bot with BotFather, then set TELEGRAM_BOT_TOKEN for the Gateway preset. Add the bot to groups where you want it to participate.",
       "permissions": "The bot can only see messages in chats it is added to and acts with the permissions Telegram grants bots in those chats. Approvals from people are recorded on the linked actor identity.",
       "labels": {
@@ -135,7 +135,7 @@
     "id": {
       "display_name": "Telegram",
       "summary": "Ngobrol dengan asisten kamu di chat pribadi dan grup Telegram.",
-      "description": "Membiarkan orang menjangkau asisten di aplikasi chat yang sudah mereka pakai: mengirim dan menerima pesan, reaksi, polling, media dan stiker, dengan indikator mengetik dan persetujuan inline.",
+      "description": "Membiarkan orang menjangkau asisten di aplikasi chat yang sudah mereka pakai: mengirim dan menerima pesan, reaksi, polling, media, stiker, indikator mengetik, persetujuan inline, dan membaca postingan kanal (jika bot menjadi admin). Catatan: Bot API Telegram tidak menyediakan riwayat chat; Telegram hanya menyimpan pembaruan getUpdates yang tertunda paling lama 24 jam.",
       "setup_guidance": "Buat bot dengan BotFather, lalu atur TELEGRAM_BOT_TOKEN untuk preset Gateway. Tambahkan bot ke grup tempat kamu ingin bot ikut serta.",
       "permissions": "Bot hanya dapat melihat pesan di chat tempat bot ditambahkan dan bertindak sesuai izin yang diberikan Telegram kepada bot di chat tersebut. Persetujuan dari orang dicatat pada identitas aktor yang terhubung.",
       "labels": {
