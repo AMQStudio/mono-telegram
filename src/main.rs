@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use body_telegram::{
     BlobResolver, BlobStager, DEFAULT_BODY_ID, DEFAULT_TELEGRAM_API_BASE, LiveTelegramTransport,
-    OfflineTelegramTransport, OutboundTelegramEvent, StagedBlob, TelegramBody, TelegramPluginConfig,
-    TelegramTransport, poll_error_backoff, resolve_state_dir_from_env,
+    OfflineTelegramTransport, OutboundTelegramEvent, StagedBlob, TelegramBody,
+    TelegramPluginConfig, TelegramTransport, poll_error_backoff, resolve_state_dir_from_env,
 };
 use clap::Parser;
 use monoharness_body_kit::PersistentBodyRuntime;
@@ -108,7 +108,10 @@ impl StdioRpcBridge {
         let wire = serde_json::to_string(&req).map_err(|e| format!("encode RPC failed: {e}"))?;
 
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().expect("pending map lock").insert(id.clone(), tx);
+        self.pending
+            .lock()
+            .expect("pending map lock")
+            .insert(id.clone(), tx);
 
         match try_send_bounded_line(&self.stdout_tx, wire, "telegram.stdout") {
             BoundedSendStatus::Sent => {}

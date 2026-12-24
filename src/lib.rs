@@ -39,13 +39,13 @@ pub use transport::{
     RecordingTelegramTransport, TelegramTransport, poll_error_backoff, retry_after_secs,
 };
 pub use types::{
-    ApprovalPromptPayload, DEFAULT_TELEGRAM_SYSTEM_PLACE, DeletePayload, EditPayload, InlineButton, MediaAttachmentInput,
-    MediaKind, MediaSource, OutboundMediaItem, PollKind, ReactPayload, SendButtonsPayload,
-    SendMediaPayload, SendPollPayload, SendStickerPayload, SpeakPayload, TELEGRAM_TEXT_CAP,
-    TelegramTarget, TgApiResponse, TgAudio, TgCallbackQuery, TgChat, TgChatAction, TgChatMember,
-    TgDocument, TgFile, TgMessage, TgMessageReactionUpdated, TgPhotoSize, TgReactionType,
-    TgSticker, TgUpdate, TgUser, TgVideo, TgVoice, TypingPayload, format_bot_actor,
-    format_telegram_place, format_user_actor,
+    ApprovalPromptPayload, DEFAULT_TELEGRAM_SYSTEM_PLACE, DeletePayload, EditPayload, InlineButton,
+    MediaAttachmentInput, MediaKind, MediaSource, OutboundMediaItem, PollKind, ReactPayload,
+    SendButtonsPayload, SendMediaPayload, SendPollPayload, SendStickerPayload, SpeakPayload,
+    TELEGRAM_TEXT_CAP, TelegramTarget, TgApiResponse, TgAudio, TgCallbackQuery, TgChat,
+    TgChatAction, TgChatMember, TgDocument, TgFile, TgMessage, TgMessageReactionUpdated,
+    TgPhotoSize, TgReactionType, TgSticker, TgUpdate, TgUser, TgVideo, TgVoice, TypingPayload,
+    format_bot_actor, format_telegram_place, format_user_actor,
 };
 
 /// Default Waist-2 body identifier for `body-telegram`.
@@ -93,6 +93,19 @@ const MAX_PENDING_APPROVAL_BINDINGS: usize = 1024;
 /// Max raw byte threshold before base64 expansion could approach `MAX_INLINE_ATTACHMENT_BYTES`.
 const INLINE_RAW_MEDIA_CAP: usize = 170 * 1024;
 
+/// Max Telegram `callback_data` length in bytes.
+const MAX_TELEGRAM_CALLBACK_BYTES: usize = 64;
+
+/// Returns a short deterministic FNV-1a 64-bit hex token for long approval action ids.
+fn short_approval_ref(action_id: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in action_id.as_bytes() {
+        hash ^= u64::from(*b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
 /// Binding stored when `approval.prompt` renders a held action in Telegram.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingApprovalBinding {
@@ -102,6 +115,7 @@ pub struct PendingApprovalBinding {
     pub chat_id: i64,
     pub message_id: i64,
     pub prompt_text: String,
+    pub callback_ref: String,
 }
 
 /// Outbound `approval/resolve` request emitted when a user taps a native approval button.
@@ -217,6 +231,7 @@ pub struct TelegramBody<T: TelegramTransport> {
     barge_in: BargeInToken,
     held_actions: HashSet<ActionId>,
     pending_approvals: HashMap<String, PendingApprovalBinding>,
+    pending_approval_refs: HashMap<String, String>,
     pending_approval_order: VecDeque<String>,
     thresholds: HonestCueThresholds,
     clock_now_ms: u64,
@@ -245,6 +260,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
             barge_in: BargeInToken::new(),
             held_actions: HashSet::new(),
             pending_approvals: HashMap::new(),
+            pending_approval_refs: HashMap::new(),
             pending_approval_order: VecDeque::new(),
             thresholds: HonestCueThresholds::default(),
             clock_now_ms: 0,
@@ -489,24 +505,51 @@ impl<T: TelegramTransport> TelegramBody<T> {
         );
     }
 
+    fn allocate_approval_callback_ref(&mut self, action_id: &str) -> String {
+        let max_raw = MAX_TELEGRAM_CALLBACK_BYTES
+            .saturating_sub(APPROVAL_CALLBACK_PREFIX.len() + ":approve".len());
+        if action_id.len() <= max_raw && !action_id.contains(':') {
+            return action_id.to_owned();
+        }
+        let mut token = short_approval_ref(action_id);
+        let mut nonce = 0u64;
+        while self
+            .pending_approval_refs
+            .get(&token)
+            .is_some_and(|existing| existing != action_id)
+        {
+            nonce = nonce.saturating_add(1);
+            token = short_approval_ref(&format!("{action_id}:{nonce}"));
+        }
+        token
+    }
+
     fn insert_pending_approval(&mut self, binding: PendingApprovalBinding) {
         let action_id = binding.action_id.clone();
-        if !self.pending_approvals.contains_key(&action_id) {
+        let callback_ref = binding.callback_ref.clone();
+        if let Some(prev) = self.pending_approvals.get(&action_id) {
+            self.pending_approval_refs.remove(&prev.callback_ref);
+        } else {
             while self.pending_approval_order.len() >= MAX_PENDING_APPROVAL_BINDINGS {
                 if let Some(oldest) = self.pending_approval_order.pop_front() {
-                    self.pending_approvals.remove(&oldest);
+                    if let Some(removed) = self.pending_approvals.remove(&oldest) {
+                        self.pending_approval_refs.remove(&removed.callback_ref);
+                    }
                 } else {
                     break;
                 }
             }
             self.pending_approval_order.push_back(action_id.clone());
         }
+        self.pending_approval_refs
+            .insert(callback_ref, action_id.clone());
         self.pending_approvals.insert(action_id, binding);
     }
 
     fn remove_pending_approval(&mut self, action_id: &str) -> Option<PendingApprovalBinding> {
         let removed = self.pending_approvals.remove(action_id);
-        if removed.is_some() {
+        if let Some(ref binding) = removed {
+            self.pending_approval_refs.remove(&binding.callback_ref);
             self.pending_approval_order.retain(|id| id != action_id);
         }
         removed
@@ -573,7 +616,9 @@ impl<T: TelegramTransport> TelegramBody<T> {
         }
         if let (Some(txt), Some(bot)) = (&text, &self.bot_user)
             && let Some(ref uname) = bot.username
-            && txt.to_ascii_lowercase().contains(&format!("@{}", uname.to_ascii_lowercase()))
+            && txt
+                .to_ascii_lowercase()
+                .contains(&format!("@{}", uname.to_ascii_lowercase()))
         {
             let bot_actor = self.bot_actor();
             addressees.push(bot_actor.clone());
@@ -583,7 +628,10 @@ impl<T: TelegramTransport> TelegramBody<T> {
             }
         }
 
-        let reply_to_pid = msg.reply_to_message.as_ref().map(|r| r.message_id.to_string());
+        let reply_to_pid = msg
+            .reply_to_message
+            .as_ref()
+            .map(|r| r.message_id.to_string());
         let reply_to_bot = msg
             .reply_to_message
             .as_ref()
@@ -666,7 +714,10 @@ impl<T: TelegramTransport> TelegramBody<T> {
                 file_id: &voice.file_id,
                 slot: ModalitySlot::AudioVoice,
                 filename: Some("voice.ogg".to_owned()),
-                mime_type: voice.mime_type.clone().or_else(|| Some("audio/ogg".to_owned())),
+                mime_type: voice
+                    .mime_type
+                    .clone()
+                    .or_else(|| Some("audio/ogg".to_owned())),
                 declared_size: voice.file_size,
                 extra: Some(json!({ "duration": voice.duration })),
             });
@@ -733,6 +784,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
                             byte_len,
                             expires_at_ms: staged.expires_at_ms,
                             embed_model_ver: String::new(),
+                            filename: None,
                         });
                     } else {
                         return Err(format!(
@@ -754,7 +806,11 @@ impl<T: TelegramTransport> TelegramBody<T> {
         let mut payload_obj = serde_json::Map::new();
         payload_obj.insert(
             "kind".to_owned(),
-            json!(if is_edited { "edited_message" } else { "message" }),
+            json!(if is_edited {
+                "edited_message"
+            } else {
+                "message"
+            }),
         );
         payload_obj.insert("message_id".to_owned(), json!(msg.message_id));
         payload_obj.insert("chat_id".to_owned(), json!(msg.chat.id));
@@ -827,7 +883,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
                     _ => None,
                 }
             });
-            let Some((action_id, approved)) = parsed else {
+            let Some((callback_ref, approved)) = parsed else {
                 let _ = self.transport.answer_callback_query(
                     &cq.id,
                     Some("Approval expired or unknown"),
@@ -835,7 +891,12 @@ impl<T: TelegramTransport> TelegramBody<T> {
                 );
                 return Ok(None);
             };
-            let Some(binding) = self.pending_approvals.get(action_id).cloned() else {
+            let resolved_action_id = self
+                .pending_approval_refs
+                .get(callback_ref)
+                .map(String::as_str)
+                .unwrap_or(callback_ref);
+            let Some(binding) = self.pending_approvals.get(resolved_action_id).cloned() else {
                 let _ = self.transport.answer_callback_query(
                     &cq.id,
                     Some("Approval expired or unknown"),
@@ -871,6 +932,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
                 resolved_at_ms: Time::from_millis(resolved_at_ms),
                 signature: None,
                 out_of_band_channel: true,
+                reason: None,
             };
             return Ok(Some(OutboundTelegramEvent::ApprovalResolve(Box::new(
                 OutboundApprovalResolve {
@@ -959,8 +1021,16 @@ impl<T: TelegramTransport> TelegramBody<T> {
         let place = format_telegram_place(&mr.chat, None);
         let audience = self.build_audience(&mr.chat, &actor);
 
-        let old_labels: Vec<String> = mr.old_reaction.iter().map(TgReactionType::as_label).collect();
-        let new_labels: Vec<String> = mr.new_reaction.iter().map(TgReactionType::as_label).collect();
+        let old_labels: Vec<String> = mr
+            .old_reaction
+            .iter()
+            .map(TgReactionType::as_label)
+            .collect();
+        let new_labels: Vec<String> = mr
+            .new_reaction
+            .iter()
+            .map(TgReactionType::as_label)
+            .collect();
         let added: Vec<String> = new_labels
             .iter()
             .filter(|x| !old_labels.contains(x))
@@ -1058,7 +1128,10 @@ impl<T: TelegramTransport> TelegramBody<T> {
                 mime_type: spec.mime_type.map(ToOwned::to_owned),
             });
         }
-        Err("media attachment must provide file_id, url, path, blob_ref, or bytes_base64".to_owned())
+        Err(
+            "media attachment must provide file_id, url, path, blob_ref, or bytes_base64"
+                .to_owned(),
+        )
     }
 
     fn capability_descriptors(&self) -> Vec<CapabilityDescriptor> {
@@ -1078,9 +1151,11 @@ impl<T: TelegramTransport> TelegramBody<T> {
                 irreversible,
                 pin_static_core: id == "chat.speak",
                 gateway_internal: id == "approval.prompt",
+                ..CapabilityFlags::default()
             },
             typical_latency_ms: latency_ms,
             capability_schema_hash: capability_schema_hash(&schema),
+            parameters: (id != "chat.speak").then(|| schema["input"].clone()),
             sensed_effect: None,
         };
 
@@ -1327,7 +1402,8 @@ impl<T: TelegramTransport> TelegramBody<T> {
         let parsed = if let Ok(val) = serde_json::from_slice::<Value>(raw)
             && val.is_object()
         {
-            serde_json::from_value::<SpeakPayload>(val).map_err(|e| format!("invalid chat.speak payload: {e}"))
+            serde_json::from_value::<SpeakPayload>(val)
+                .map_err(|e| format!("invalid chat.speak payload: {e}"))
         } else {
             Ok(SpeakPayload {
                 text: String::from_utf8_lossy(raw).into_owned(),
@@ -1563,10 +1639,9 @@ impl<T: TelegramTransport> TelegramBody<T> {
         let action = if params.payload.is_empty() {
             TgChatAction::Typing
         } else if let Ok(val) = serde_json::from_slice::<Value>(params.payload.as_bytes())
-            && val
-                .get("state")
-                .and_then(Value::as_str)
-                .is_some_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "paused" | "stop"))
+            && val.get("state").and_then(Value::as_str).is_some_and(|s| {
+                matches!(s.trim().to_ascii_lowercase().as_str(), "paused" | "stop")
+            })
             && val.get("action").is_none()
         {
             return done_result(
@@ -1580,7 +1655,8 @@ impl<T: TelegramTransport> TelegramBody<T> {
         } else if let Ok(p) = serde_json::from_slice::<TypingPayload>(params.payload.as_bytes()) {
             p.action
         } else if let Ok(s) = std::str::from_utf8(params.payload.as_bytes())
-            && let Ok(act) = serde_json::from_value::<TgChatAction>(Value::String(s.trim().to_owned()))
+            && let Ok(act) =
+                serde_json::from_value::<TgChatAction>(Value::String(s.trim().to_owned()))
         {
             act
         } else {
@@ -1625,39 +1701,40 @@ impl<T: TelegramTransport> TelegramBody<T> {
     ) -> ActionExecuteResult {
         let payload: SendMediaPayload =
             match serde_json::from_slice::<SendMediaPayload>(params.payload.as_bytes()) {
-            Ok(p) if !p.attachments.is_empty() => p,
-            Ok(_) => {
-                // Allow single-item shorthand object if top-level `kind` is present.
-                match serde_json::from_slice::<MediaAttachmentInput>(params.payload.as_bytes()) {
-                    Ok(single) => SendMediaPayload {
-                        caption: single.caption.clone(),
-                        attachments: vec![single],
-                        parse_mode: None,
-                        reply_to_message_id: None,
-                    },
-                    Err(_) => {
-                        return refused_result(
-                            params.action_id,
-                            params.capability_id,
-                            "ERR_INVALID_PAYLOAD",
-                            "chat.send_media requires a non-empty attachments array",
-                            params.h_act,
-                            self.clock_now_ms,
-                        );
+                Ok(p) if !p.attachments.is_empty() => p,
+                Ok(_) => {
+                    // Allow single-item shorthand object if top-level `kind` is present.
+                    match serde_json::from_slice::<MediaAttachmentInput>(params.payload.as_bytes())
+                    {
+                        Ok(single) => SendMediaPayload {
+                            caption: single.caption.clone(),
+                            attachments: vec![single],
+                            parse_mode: None,
+                            reply_to_message_id: None,
+                        },
+                        Err(_) => {
+                            return refused_result(
+                                params.action_id,
+                                params.capability_id,
+                                "ERR_INVALID_PAYLOAD",
+                                "chat.send_media requires a non-empty attachments array",
+                                params.h_act,
+                                self.clock_now_ms,
+                            );
+                        }
                     }
                 }
-            }
-            Err(e) => {
-                return refused_result(
-                    params.action_id,
-                    params.capability_id,
-                    "ERR_INVALID_PAYLOAD",
-                    format!("invalid chat.send_media payload: {e}"),
-                    params.h_act,
-                    self.clock_now_ms,
-                );
-            }
-        };
+                Err(e) => {
+                    return refused_result(
+                        params.action_id,
+                        params.capability_id,
+                        "ERR_INVALID_PAYLOAD",
+                        format!("invalid chat.send_media payload: {e}"),
+                        params.h_act,
+                        self.clock_now_ms,
+                    );
+                }
+            };
 
         let mut prepared = Vec::with_capacity(payload.attachments.len());
         for (idx, att) in payload.attachments.iter().enumerate() {
@@ -1690,10 +1767,13 @@ impl<T: TelegramTransport> TelegramBody<T> {
                     );
                 }
             };
-            let item_caption = att
-                .caption
-                .clone()
-                .or_else(|| if idx == 0 { payload.caption.clone() } else { None });
+            let item_caption = att.caption.clone().or_else(|| {
+                if idx == 0 {
+                    payload.caption.clone()
+                } else {
+                    None
+                }
+            });
             prepared.push(OutboundMediaItem {
                 kind: att.kind,
                 source,
@@ -2153,21 +2233,16 @@ impl<T: TelegramTransport> TelegramBody<T> {
             payload.expires_at_ms
         );
 
+        let callback_ref = self.allocate_approval_callback_ref(&payload.action_id);
         let buttons = vec![vec![
             InlineButton {
                 text: approve_label,
-                callback_data: Some(format!(
-                    "{APPROVAL_CALLBACK_PREFIX}{}:approve",
-                    payload.action_id
-                )),
+                callback_data: Some(format!("{APPROVAL_CALLBACK_PREFIX}{callback_ref}:approve")),
                 url: None,
             },
             InlineButton {
                 text: deny_label,
-                callback_data: Some(format!(
-                    "{APPROVAL_CALLBACK_PREFIX}{}:deny",
-                    payload.action_id
-                )),
+                callback_data: Some(format!("{APPROVAL_CALLBACK_PREFIX}{callback_ref}:deny")),
                 url: None,
             },
         ]];
@@ -2197,6 +2272,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
                     chat_id,
                     message_id: msg_id,
                     prompt_text,
+                    callback_ref,
                 });
                 done_result(
                     params.action_id,
@@ -2244,7 +2320,9 @@ struct TgBubbleSender<'a, T: TelegramTransport> {
 
 impl<T: TelegramTransport> BubbleSender for TgBubbleSender<'_, T> {
     fn send_bubble(&mut self, chunk_index: usize, chunk_text: &str) -> Result<String, String> {
-        let reply_to = (chunk_index == 0).then_some(self.reply_to_message_id).flatten();
+        let reply_to = (chunk_index == 0)
+            .then_some(self.reply_to_message_id)
+            .flatten();
         let is_last = chunk_index + 1 >= self.total_chunks;
         let buttons = is_last.then_some(self.buttons).flatten();
         let msg_id = self.transport.send_message(
@@ -2419,7 +2497,8 @@ impl<T: TelegramTransport> BodyHandler for TelegramBody<T> {
         // complete as deterministic synthetic no-ops with honest R-47 timing metadata.
         if matches!(target, TelegramTarget::System)
             && self.transport.is_offline()
-            && (is_delivery_probe || serde_json::from_slice::<Value>(params.payload.as_bytes()).is_err())
+            && (is_delivery_probe
+                || serde_json::from_slice::<Value>(params.payload.as_bytes()).is_err())
         {
             let detail = if is_delivery_probe {
                 json!({
