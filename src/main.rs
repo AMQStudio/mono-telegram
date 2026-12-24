@@ -216,7 +216,7 @@ fn run_status(args: &[String]) {
         }
     }
     let present = env::var(&token_env).is_ok_and(|v| !v.trim().is_empty());
-    let report = if present {
+    let mut report = if present {
         serde_json::json!({ "ready": true, "needs": [], "detail": "bot token present" })
     } else {
         serde_json::json!({
@@ -225,6 +225,12 @@ fn run_status(args: &[String]) {
             "detail": format!("set the secret {token_env}"),
         })
     };
+    let declared = monoharness_body_kit::discover_meta_from_plugin_metadata(include_str!(
+        "../plugin-metadata.json"
+    ));
+    if let Some(meta) = declared {
+        report["config_schema"] = meta["config_schema"].clone();
+    }
     println!("{report}");
 }
 
