@@ -4,11 +4,13 @@ use std::sync::{Arc, Mutex};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use body_telegram::{
-    APPROVAL_CALLBACK_PREFIX, BlobResolver, LiveTelegramTransport, MediaSource, MemoryBlobStager,
-    OutboundTelegramEvent, PollKind, RecordedCall, RecordingTelegramTransport, SendPollPayload,
-    TELEGRAM_TEXT_CAP, TelegramBody, TelegramPluginConfig, TelegramTransport, TgCallbackQuery,
-    TgChat, TgChatAction, TgChatMember, TgDocument, TgMessage, TgMessageReactionUpdated,
-    TgPhotoSize, TgReactionType, TgSticker, TgUpdate, TgUser, TgVoice, extract_receipt_pids,
+    APPROVAL_CALLBACK_PREFIX, BlobResolver, DEFAULT_BODY_ID, LiveTelegramTransport, MediaSource,
+    MemoryBlobStager, OutboundTelegramEvent, PollKind, RecordedCall, RecordingTelegramTransport,
+    SendPollPayload, TELEGRAM_TEXT_CAP, TelegramBody, TelegramPluginConfig, TelegramTransport,
+    TgAnimation, TgCallbackQuery, TgChat, TgChatAction, TgChatMember, TgChatMemberUpdated,
+    TgContact, TgDocument, TgLocation, TgMessage, TgMessageReactionCountUpdated,
+    TgMessageReactionUpdated, TgPhotoSize, TgPoll, TgPollAnswer, TgPollOption, TgReactionCount,
+    TgReactionType, TgSticker, TgUpdate, TgUser, TgVenue, TgVideo, TgVoice, extract_receipt_pids,
 };
 use monoharness_body_kit::PersistentBodyRuntime;
 use monoharness_body_sdk::{
@@ -32,12 +34,7 @@ impl BlobResolver for MapBlobResolver {
     }
 }
 
-fn make_exec(
-    action_id: &str,
-    cap: &str,
-    place: &str,
-    payload: Vec<u8>,
-) -> ActionExecuteParams {
+fn make_exec(action_id: &str, cap: &str, place: &str, payload: Vec<u8>) -> ActionExecuteParams {
     ActionExecuteParams {
         headers: Waist2Headers::new(format!("idem-{action_id}")),
         action_id: ActionId::new(action_id),
@@ -147,7 +144,10 @@ fn chat_speak_split_bubble_typing_buttons_and_echo_registration() {
             assert_eq!(*thread_id, Some(77));
             assert_eq!(parse_mode.as_deref(), Some("HTML"));
             assert_eq!(*reply_to_message_id, Some(55));
-            assert!(buttons.is_none(), "buttons should attach only to final bubble");
+            assert!(
+                buttons.is_none(),
+                "buttons should attach only to final bubble"
+            );
         }
         other => panic!("expected SendMessage, got {other:?}"),
     }
@@ -167,7 +167,10 @@ fn chat_speak_split_bubble_typing_buttons_and_echo_registration() {
 #[test]
 fn chat_send_buttons_react_typing_edit_delete_poll_sticker() {
     let mut resolver_map = HashMap::new();
-    resolver_map.insert("blob://sha256/sticker123".to_owned(), b"WEBP_BYTES".to_vec());
+    resolver_map.insert(
+        "blob://sha256/sticker123".to_owned(),
+        b"WEBP_BYTES".to_vec(),
+    );
     let mut body = TelegramBody::new(
         BodyId::new("body-telegram"),
         RecordingTelegramTransport::default(),
@@ -410,10 +413,11 @@ fn chat_send_media_single_and_multi_media_group() {
     assert_eq!(extract_receipt_pids(&r2).len(), 3);
 
     let calls = body.transport().snapshot_calls();
-    assert!(calls.iter().any(|c| matches!(
-        c,
-        RecordedCall::SendSingleMedia { .. }
-    )));
+    assert!(
+        calls
+            .iter()
+            .any(|c| matches!(c, RecordedCall::SendSingleMedia { .. }))
+    );
     assert!(calls.iter().any(|c| matches!(
         c,
         RecordedCall::SendMediaGroup {
@@ -433,7 +437,12 @@ fn errors_unknown_capability_empty_audience_and_unowned_place() {
 
     // -32001 unknown capability
     let err = body
-        .execute(make_exec("a1", "chat.nonexistent", "tg:dm:42", b"{}".to_vec()))
+        .execute(make_exec(
+            "a1",
+            "chat.nonexistent",
+            "tg:dm:42",
+            b"{}".to_vec(),
+        ))
         .unwrap_err();
     assert_eq!(err.code, Waist2ErrorCode::UnknownCapability.code());
 
@@ -445,12 +454,7 @@ fn errors_unknown_capability_empty_audience_and_unowned_place() {
 
     // Unowned place -> Refused receipt
     let refused = body
-        .execute(make_exec(
-            "a3",
-            "chat.speak",
-            "wa:dm:12345",
-            b"hi".to_vec(),
-        ))
+        .execute(make_exec("a3", "chat.speak", "wa:dm:12345", b"hi".to_vec()))
         .unwrap();
     assert!(!refused.accepted);
     assert_eq!(refused.receipt.unwrap().outcome, ReceiptOutcome::Refused);
@@ -489,7 +493,9 @@ fn errors_unknown_capability_empty_audience_and_unowned_place() {
 #[test]
 fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filter() {
     let mut transport = RecordingTelegramTransport::new(777_000, "mono_tg_bot");
-    transport.files.insert("small_photo".to_owned(), b"JPEG_SMALL".to_vec());
+    transport
+        .files
+        .insert("small_photo".to_owned(), b"JPEG_SMALL".to_vec());
     transport.files.insert(
         "big_doc".to_owned(),
         vec![0xAB; MAX_INLINE_ATTACHMENT_BYTES + 1024],
@@ -508,7 +514,8 @@ fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filte
         }],
     );
 
-    let mut body = TelegramBody::new(BodyId::new("body-telegram"), transport);
+    let mut body = TelegramBody::new(BodyId::new("body-telegram"), transport)
+        .with_boot_timestamp_ms(1_700_000_000_000);
     body.init_bot_identity().unwrap();
     let mut stager = MemoryBlobStager::default();
 
@@ -563,16 +570,30 @@ fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filte
             audio: None,
             voice: None,
             sticker: None,
+            animation: None,
+            location: None,
+            venue: None,
+            contact: None,
+            poll: None,
             new_chat_members: None,
             left_chat_member: None,
         }),
         edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
         callback_query: None,
         message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
     };
-    assert!(body.translate_update(&self_upd, Some(&mut stager)).unwrap().is_none());
+    assert!(
+        body.translate_update(&self_upd, Some(&mut stager))
+            .unwrap()
+            .is_none()
+    );
 
-    // 2. Group forum topic message with big document (>256 KiB -> blob/put) + small photo + sticker + @mention
+    // 2. Group forum topic message with big document (>256 KiB -> blob/put) + @mention
     let rich_upd = TgUpdate {
         update_id: 2,
         message: Some(TgMessage {
@@ -598,14 +619,8 @@ fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filte
             edit_date: None,
             media_group_id: Some("mg-99".to_owned()),
             text: Some("Hey @mono_tg_bot look".to_owned()),
-            caption: None,
-            photo: Some(vec![TgPhotoSize {
-                file_id: "small_photo".to_owned(),
-                file_unique_id: "u1".to_owned(),
-                width: 100,
-                height: 100,
-                file_size: Some(10),
-            }]),
+            caption: Some("Hey @mono_tg_bot look".to_owned()),
+            photo: None,
             document: Some(TgDocument {
                 file_id: "big_doc".to_owned(),
                 file_unique_id: "u2".to_owned(),
@@ -615,30 +630,24 @@ fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filte
             }),
             video: None,
             audio: None,
-            voice: Some(TgVoice {
-                file_id: "small_photo".to_owned(),
-                file_unique_id: "u3".to_owned(),
-                duration: 3,
-                mime_type: Some("audio/ogg".to_owned()),
-                file_size: Some(10),
-            }),
-            sticker: Some(TgSticker {
-                file_id: "small_photo".to_owned(),
-                file_unique_id: "u4".to_owned(),
-                width: 512,
-                height: 512,
-                is_animated: false,
-                is_video: false,
-                emoji: Some("🚀".to_owned()),
-                set_name: Some("SpacePack".to_owned()),
-                file_size: Some(10),
-            }),
+            voice: None,
+            sticker: None,
+            animation: None,
+            location: None,
+            venue: None,
+            contact: None,
+            poll: None,
             new_chat_members: None,
             left_chat_member: None,
         }),
         edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
         callback_query: None,
         message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
     };
     let percept = body
         .translate_update(&rich_upd, Some(&mut stager))
@@ -655,17 +664,27 @@ fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filte
     assert!(!percept.addressees.is_empty());
     assert_eq!(stager.staged.len(), 1);
     assert_eq!(percept.attachments.len(), 1);
-    assert!(percept.attachments[0].handle_id.starts_with("blob://staged/"));
+    assert!(
+        percept.attachments[0]
+            .handle_id
+            .starts_with("blob://staged/")
+    );
     let payload_json: Value = serde_json::from_slice(percept.payload.as_bytes()).unwrap();
-    assert_eq!(payload_json["media_group_id"], json!("mg-99"));
-    assert_eq!(payload_json["sticker"]["emoji"], json!("🚀"));
-    assert_eq!(payload_json["sticker"]["set_name"], json!("SpacePack"));
+    assert_eq!(payload_json["type"], json!("media"));
+    assert_eq!(payload_json["kind"], json!("document"));
+    assert_eq!(payload_json["chat_kind"], json!("group"));
+    assert_eq!(payload_json["chat_title"], json!("Devs"));
+    assert_eq!(payload_json["sender_name"], json!("Bob"));
+    assert_eq!(payload_json["filename"], json!("large.bin"));
+    assert_eq!(payload_json["media"]["custody"], json!("blob_ref"));
 
     // 3. callback_query auto-answers and correlates back to act-bot-1
     let cb_upd = TgUpdate {
         update_id: 3,
         message: None,
         edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
         callback_query: Some(TgCallbackQuery {
             id: "cbq-77".to_owned(),
             from: TgUser {
@@ -699,6 +718,11 @@ fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filte
                 audio: None,
                 voice: None,
                 sticker: None,
+                animation: None,
+                location: None,
+                venue: None,
+                contact: None,
+                poll: None,
                 new_chat_members: None,
                 left_chat_member: None,
             }),
@@ -707,6 +731,9 @@ fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filte
             data: Some("go:42".to_owned()),
         }),
         message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
     };
     let cb_percept = body
         .translate_update(&cb_upd, None)
@@ -731,6 +758,8 @@ fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filte
         update_id: 4,
         message: None,
         edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
         callback_query: None,
         message_reaction: Some(TgMessageReactionUpdated {
             chat: TgChat {
@@ -757,15 +786,30 @@ fn inbound_updates_translate_text_sticker_media_callback_reaction_and_echo_filte
                 emoji: "🎉".to_owned(),
             }],
         }),
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
     };
-    let react_percept = body
-        .translate_update(&react_upd, None)
-        .unwrap()
-        .expect("reaction percept");
-    assert_eq!(react_percept.place.as_str(), "tg:dm:42");
-    let react_json: Value = serde_json::from_slice(react_percept.payload.as_bytes()).unwrap();
-    assert_eq!(react_json["added"], json!(["🎉"]));
-    assert_eq!(react_json["removed"], json!(["👀"]));
+    let react_events = body.translate_update_events(&react_upd, None).unwrap();
+    assert_eq!(react_events.len(), 2);
+    let (added_p, removed_p) = match (&react_events[0], &react_events[1]) {
+        (OutboundTelegramEvent::Percept(a), OutboundTelegramEvent::Percept(b)) => (a, b),
+        _ => panic!("expected reaction percepts"),
+    };
+    assert_eq!(added_p.place.as_str(), "tg:dm:42");
+    let added_json: Value = serde_json::from_slice(added_p.payload.as_bytes()).unwrap();
+    let removed_json: Value = serde_json::from_slice(removed_p.payload.as_bytes()).unwrap();
+    assert_eq!(added_json["type"], json!("reaction"));
+    assert_eq!(
+        added_json["target_message_id"],
+        json!(bot_msg_id.to_string())
+    );
+    assert_eq!(added_json["emoji"], json!("🎉"));
+    assert_eq!(added_json["removed"], json!(false));
+    assert_eq!(added_json["chat_kind"], json!("dm"));
+    assert_eq!(removed_json["type"], json!("reaction"));
+    assert_eq!(removed_json["emoji"], json!("👀"));
+    assert_eq!(removed_json["removed"], json!(true));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -833,9 +877,10 @@ async fn live_transport_http_mock_server_exercises_all_endpoints() {
                     body_text,
                 });
 
-                let (status, content_type, resp_body): (&str, &str, Vec<u8>) =
-                    if path.ends_with("/getMe") {
-                        (
+                let (status, content_type, resp_body): (&str, &str, Vec<u8>) = if path
+                    .ends_with("/getMe")
+                {
+                    (
                             "200 OK",
                             "application/json",
                             json!({
@@ -845,28 +890,28 @@ async fn live_transport_http_mock_server_exercises_all_endpoints() {
                             .to_string()
                             .into_bytes(),
                         )
-                    } else if path.ends_with("/getUpdates") {
-                        (
-                            "200 OK",
-                            "application/json",
-                            json!({
-                                "ok": true,
-                                "result": [{
-                                    "update_id": 9001,
-                                    "message": {
-                                        "message_id": 11,
-                                        "date": 1700000000,
-                                        "chat": { "id": 42, "type": "private" },
-                                        "from": { "id": 42, "is_bot": false, "first_name": "Alice" },
-                                        "text": "hello live mock"
-                                    }
-                                }]
-                            })
-                            .to_string()
-                            .into_bytes(),
-                        )
-                    } else if path.ends_with("/sendMediaGroup") {
-                        (
+                } else if path.ends_with("/getUpdates") {
+                    (
+                        "200 OK",
+                        "application/json",
+                        json!({
+                            "ok": true,
+                            "result": [{
+                                "update_id": 9001,
+                                "message": {
+                                    "message_id": 11,
+                                    "date": 1700000000,
+                                    "chat": { "id": 42, "type": "private" },
+                                    "from": { "id": 42, "is_bot": false, "first_name": "Alice" },
+                                    "text": "hello live mock"
+                                }
+                            }]
+                        })
+                        .to_string()
+                        .into_bytes(),
+                    )
+                } else if path.ends_with("/sendMediaGroup") {
+                    (
                             "200 OK",
                             "application/json",
                             json!({
@@ -879,12 +924,12 @@ async fn live_transport_http_mock_server_exercises_all_endpoints() {
                             .to_string()
                             .into_bytes(),
                         )
-                    } else if path.ends_with("/sendMessage")
-                        || path.ends_with("/sendPhoto")
-                        || path.ends_with("/sendSticker")
-                        || path.ends_with("/sendPoll")
-                    {
-                        (
+                } else if path.ends_with("/sendMessage")
+                    || path.ends_with("/sendPhoto")
+                    || path.ends_with("/sendSticker")
+                    || path.ends_with("/sendPoll")
+                {
+                    (
                             "200 OK",
                             "application/json",
                             json!({
@@ -894,8 +939,8 @@ async fn live_transport_http_mock_server_exercises_all_endpoints() {
                             .to_string()
                             .into_bytes(),
                         )
-                    } else if path.ends_with("/getFile") {
-                        (
+                } else if path.ends_with("/getFile") {
+                    (
                             "200 OK",
                             "application/json",
                             json!({
@@ -905,21 +950,27 @@ async fn live_transport_http_mock_server_exercises_all_endpoints() {
                             .to_string()
                             .into_bytes(),
                         )
-                    } else if path.ends_with("/docs/a.txt") {
-                        ("200 OK", "application/octet-stream", b"FILE_CONTENT".to_vec())
-                    } else if path.ends_with("/getChatAdministrators") {
-                        (
-                            "200 OK",
-                            "application/json",
-                            json!({ "ok": true, "result": [] }).to_string().into_bytes(),
-                        )
-                    } else {
-                        (
-                            "200 OK",
-                            "application/json",
-                            json!({ "ok": true, "result": true }).to_string().into_bytes(),
-                        )
-                    };
+                } else if path.ends_with("/docs/a.txt") {
+                    (
+                        "200 OK",
+                        "application/octet-stream",
+                        b"FILE_CONTENT".to_vec(),
+                    )
+                } else if path.ends_with("/getChatAdministrators") {
+                    (
+                        "200 OK",
+                        "application/json",
+                        json!({ "ok": true, "result": [] }).to_string().into_bytes(),
+                    )
+                } else {
+                    (
+                        "200 OK",
+                        "application/json",
+                        json!({ "ok": true, "result": true })
+                            .to_string()
+                            .into_bytes(),
+                    )
+                };
 
                 let reply = format!(
                     "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -1000,13 +1051,22 @@ async fn live_transport_http_mock_server_exercises_all_endpoints() {
             .unwrap();
         let media_resp: Waist2Response<monoharness_body_sdk::ActionExecuteResult> =
             serde_json::from_str(&media_reply).unwrap();
-        assert_eq!(media_resp.result.unwrap().receipt.unwrap().delivered_units, Some(2));
+        assert_eq!(
+            media_resp.result.unwrap().receipt.unwrap().delivered_units,
+            Some(2)
+        );
 
         // Additional native endpoints
         let t = body.transport_mut();
         t.set_message_reaction(42, 300, Some("👍"), false).unwrap();
-        t.send_sticker(42, None, &MediaSource::FileId("stk1".to_owned()), None, None)
-            .unwrap();
+        t.send_sticker(
+            42,
+            None,
+            &MediaSource::FileId("stk1".to_owned()),
+            None,
+            None,
+        )
+        .unwrap();
         t.send_poll(
             42,
             None,
@@ -1113,13 +1173,19 @@ deny_button_label = "Abort Action"
             "act-cfg-speak",
             "chat.speak",
             "tg:dm:42",
-            json!({ "text": "<b>Configured</b>" }).to_string().into_bytes(),
+            json!({ "text": "<b>Configured</b>" })
+                .to_string()
+                .into_bytes(),
         ))
         .unwrap();
     assert_eq!(speak.receipt.unwrap().outcome, ReceiptOutcome::Done);
 
     let calls = body.transport().snapshot_calls();
-    assert_eq!(calls.len(), 1, "auto_typing_on_speak=false skips sendChatAction");
+    assert_eq!(
+        calls.len(),
+        1,
+        "auto_typing_on_speak=false skips sendChatAction"
+    );
     assert!(matches!(
         &calls[0],
         RecordedCall::SendMessage { parse_mode: Some(pm), .. } if pm == "HTML"
@@ -1132,7 +1198,11 @@ fn binary_auto_initializes_plugin_config_and_state_dir_from_env() {
     use std::process::{Command, Stdio};
 
     let temp = tempfile::tempdir().unwrap();
-    let cfg_path = temp.path().join("cfg").join("plugins").join("telegram.toml");
+    let cfg_path = temp
+        .path()
+        .join("cfg")
+        .join("plugins")
+        .join("telegram.toml");
     let state_dir = temp.path().join("state").join("telegram");
 
     let discover_req = serde_json::to_string(&Waist2Request::new(
@@ -1178,7 +1248,10 @@ fn binary_auto_initializes_plugin_config_and_state_dir_from_env() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(cfg_path.exists(), "MONOHARNESS_PLUGIN_CONFIG should be auto-generated");
+    assert!(
+        cfg_path.exists(),
+        "MONOHARNESS_PLUGIN_CONFIG should be auto-generated"
+    );
     assert!(
         state_dir.join("waist2_body_state.json").exists(),
         "MONOHARNESS_PLUGIN_STATE_DIR should store PersistentBodyRuntime state"
@@ -1282,6 +1355,8 @@ fn approval_prompt_renders_inline_buttons_and_resolves_via_callback_query() {
         update_id: 501,
         message: None,
         edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
         callback_query: Some(TgCallbackQuery {
             id: "cbq-approve-1".to_owned(),
             from: TgUser {
@@ -1315,6 +1390,11 @@ fn approval_prompt_renders_inline_buttons_and_resolves_via_callback_query() {
                 audio: None,
                 voice: None,
                 sticker: None,
+                animation: None,
+                location: None,
+                venue: None,
+                contact: None,
+                poll: None,
                 new_chat_members: None,
                 left_chat_member: None,
             }),
@@ -1323,6 +1403,9 @@ fn approval_prompt_renders_inline_buttons_and_resolves_via_callback_query() {
             data: Some(format!("{APPROVAL_CALLBACK_PREFIX}held-act-99:approve")),
         }),
         message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
     };
 
     let event = body
@@ -1338,7 +1421,10 @@ fn approval_prompt_renders_inline_buttons_and_resolves_via_callback_query() {
     assert_eq!(outbound.params.state_epoch, 7);
     assert!(outbound.params.approved);
     assert_eq!(outbound.params.resolver, ActorId::new("tg:user:9001"));
-    assert_eq!(outbound.params.resolved_at_ms.as_millis(), 1_700_000_500_000);
+    assert_eq!(
+        outbound.params.resolved_at_ms.as_millis(),
+        1_700_000_500_000
+    );
     assert!(outbound.params.out_of_band_channel);
 
     assert!(body.transport().snapshot_calls().iter().any(|c| matches!(
@@ -1404,6 +1490,8 @@ fn approval_prompt_renders_inline_buttons_and_resolves_via_callback_query() {
         update_id: 502,
         message: None,
         edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
         callback_query: Some(TgCallbackQuery {
             id: "cbq-deny-1".to_owned(),
             from: TgUser {
@@ -1419,6 +1507,9 @@ fn approval_prompt_renders_inline_buttons_and_resolves_via_callback_query() {
             data: Some(format!("{APPROVAL_CALLBACK_PREFIX}held-act-deny:deny")),
         }),
         message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
     };
     let deny_event = body
         .translate_update_event(&deny_upd, None)
@@ -1440,6 +1531,8 @@ fn approval_prompt_renders_inline_buttons_and_resolves_via_callback_query() {
         update_id: 503,
         message: None,
         edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
         callback_query: Some(TgCallbackQuery {
             id: "cbq-normal-1".to_owned(),
             from: TgUser {
@@ -1455,6 +1548,9 @@ fn approval_prompt_renders_inline_buttons_and_resolves_via_callback_query() {
             data: Some("menu:settings".to_owned()),
         }),
         message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
     };
     match body.translate_update_event(&normal_cb, None).unwrap() {
         Some(OutboundTelegramEvent::Percept(p)) => {
@@ -1579,6 +1675,8 @@ async fn live_mock_http_approval_prompt_and_callback_resolve() {
             update_id: 700,
             message: None,
             edited_message: None,
+            channel_post: None,
+            edited_channel_post: None,
             callback_query: Some(TgCallbackQuery {
                 id: "cbq-http-1".to_owned(),
                 from: TgUser {
@@ -1594,6 +1692,9 @@ async fn live_mock_http_approval_prompt_and_callback_resolve() {
                 data: Some("monoharness:approval:http-held-1:approve".to_owned()),
             }),
             message_reaction: None,
+            message_reaction_count: None,
+            poll_answer: None,
+            my_chat_member: None,
         };
         let ev = body.translate_update_event(&upd, None).unwrap().unwrap();
         match ev {
@@ -1636,6 +1737,134 @@ async fn live_mock_http_approval_prompt_and_callback_resolve() {
     assert_eq!(ack_val["text"], json!("Approval submitted"));
 
     assert!(calls.iter().any(|c| c.path.ends_with("/editMessageText")));
+}
+
+#[test]
+fn approval_prompt_with_60_char_action_id_fits_telegram_64_byte_callback_limit() {
+    let long_action_id = format!("assistant-{}", "a".repeat(50));
+    assert_eq!(long_action_id.len(), 60);
+    let mut body = TelegramBody::new(
+        BodyId::new("body-tg"),
+        RecordingTelegramTransport::default(),
+    );
+    body.set_now_ms(1_700_000_500_000);
+
+    let res = body
+        .execute(make_exec(
+            "disp-long-1",
+            "approval.prompt",
+            "tg:dm:42",
+            json!({
+                "action_id": long_action_id,
+                "h_act": "sha256:cafebabe",
+                "state_epoch": 3,
+                "capability_id": "fs.write",
+                "summary": "Write file",
+                "expires_at_ms": 1_700_000_999_000u64,
+                "approve_label": "Approve",
+                "deny_label": "Deny",
+            })
+            .to_string()
+            .into_bytes(),
+        ))
+        .expect("approval.prompt executes");
+    assert!(res.accepted);
+    let prompt_msg_id: i64 = extract_receipt_pids(&res.receipt.unwrap())[0]
+        .parse()
+        .unwrap();
+
+    let kb = body
+        .transport()
+        .snapshot_calls()
+        .into_iter()
+        .find_map(|c| match c {
+            RecordedCall::SendMessage { buttons, .. } => buttons,
+            _ => None,
+        })
+        .expect("inline keyboard present");
+    let approve_data = kb[0][0]
+        .callback_data
+        .clone()
+        .expect("approve callback_data");
+    let deny_data = kb[0][1].callback_data.clone().expect("deny callback_data");
+    assert!(
+        approve_data.len() <= 64,
+        "approve callback_data must be <= 64 bytes (got {}): {approve_data}",
+        approve_data.len()
+    );
+    assert!(
+        deny_data.len() <= 64,
+        "deny callback_data must be <= 64 bytes (got {}): {deny_data}",
+        deny_data.len()
+    );
+
+    let upd = TgUpdate {
+        update_id: 901,
+        message: None,
+        edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
+        callback_query: Some(TgCallbackQuery {
+            id: "cbq-long-1".to_owned(),
+            from: TgUser {
+                id: 9001,
+                is_bot: false,
+                first_name: "Owner".to_owned(),
+                last_name: None,
+                username: Some("owner".to_owned()),
+            },
+            message: Some(TgMessage {
+                message_id: prompt_msg_id,
+                message_thread_id: None,
+                from: None,
+                sender_chat: None,
+                date: 1_700_000_500,
+                chat: TgChat {
+                    id: 42,
+                    chat_type: "private".to_owned(),
+                    title: None,
+                    username: None,
+                    is_forum: None,
+                },
+                reply_to_message: None,
+                edit_date: None,
+                media_group_id: None,
+                text: None,
+                caption: None,
+                photo: None,
+                document: None,
+                video: None,
+                audio: None,
+                voice: None,
+                sticker: None,
+                animation: None,
+                location: None,
+                venue: None,
+                contact: None,
+                poll: None,
+                new_chat_members: None,
+                left_chat_member: None,
+            }),
+            inline_message_id: None,
+            chat_instance: Some("inst-long".to_owned()),
+            data: Some(approve_data),
+        }),
+        message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
+    };
+    let ev = body
+        .translate_update_event(&upd, None)
+        .unwrap()
+        .expect("approval resolve emitted");
+    match ev {
+        OutboundTelegramEvent::ApprovalResolve(out) => {
+            assert_eq!(out.params.action_id, ActionId::new(long_action_id));
+            assert!(out.params.approved);
+        }
+        other => panic!("expected ApprovalResolve, got {other:?}"),
+    }
 }
 
 type SeenRequests = Arc<Mutex<Vec<(String, std::time::Instant)>>>;
@@ -1707,7 +1936,10 @@ fn rate_limited_calls_carry_retry_after_and_set_the_poll_backoff() {
     let mut t = LiveTelegramTransport::new(base, "123:abc").unwrap();
     let err = t.get_updates(None, 0).unwrap_err();
     assert_eq!(body_telegram::retry_after_secs(&err), Some(14), "{err}");
-    assert_eq!(body_telegram::poll_error_backoff(&err), std::time::Duration::from_secs(14));
+    assert_eq!(
+        body_telegram::poll_error_backoff(&err),
+        std::time::Duration::from_secs(14)
+    );
     let err = t.get_me().unwrap_err();
     assert_eq!(body_telegram::retry_after_secs(&err), Some(14), "{err}");
     assert!(!err.contains("123:abc"), "token redacted: {err}");
@@ -1768,7 +2000,12 @@ fn handshake_is_answered_while_getme_never_returns() {
         "handshake took {:?}",
         started.elapsed()
     );
-    assert!(seen.lock().unwrap().iter().any(|(p, _)| p.ends_with("/getMe")));
+    assert!(
+        seen.lock()
+            .unwrap()
+            .iter()
+            .any(|(p, _)| p.ends_with("/getMe"))
+    );
     drop(stdin);
     let _ = child.kill();
     let _ = child.wait();
@@ -1798,7 +2035,8 @@ fn status_json_reports_the_missing_token_secret() {
 fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient() {
     let mut transport = RecordingTelegramTransport::new(777_000, "mono_tg_bot");
     transport.admins.insert(-100_999, Vec::new());
-    let mut body = TelegramBody::new(BodyId::new("body-telegram"), transport);
+    let mut body = TelegramBody::new(BodyId::new("body-telegram"), transport)
+        .with_boot_timestamp_ms(1_700_000_000_000);
     body.init_bot_identity().unwrap();
 
     // Send a bot message into the group so EchoRegistry tracks its message_id.
@@ -1807,7 +2045,9 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
             "act-tg-bot-echo",
             "chat.speak",
             "tg:group:-100999",
-            json!({ "text": "Bot announcement" }).to_string().into_bytes(),
+            json!({ "text": "Bot announcement" })
+                .to_string()
+                .into_bytes(),
         ))
         .unwrap();
     let bot_echo_id: i64 = extract_receipt_pids(&sent.receipt.unwrap())[0]
@@ -1836,31 +2076,35 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
         username: Some("mono_tg_bot".to_owned()),
     };
 
-    let make_msg = |message_id: i64,
-                    chat: TgChat,
-                    from: TgUser,
-                    text: &str,
-                    reply_to: Option<TgMessage>| TgMessage {
-        message_id,
-        message_thread_id: None,
-        from: Some(from),
-        sender_chat: None,
-        date: 1_700_000_100 + message_id,
-        chat,
-        reply_to_message: reply_to.map(Box::new),
-        edit_date: None,
-        media_group_id: None,
-        text: Some(text.to_owned()),
-        caption: None,
-        photo: None,
-        document: None,
-        video: None,
-        audio: None,
-        voice: None,
-        sticker: None,
-        new_chat_members: None,
-        left_chat_member: None,
-    };
+    let make_msg =
+        |message_id: i64, chat: TgChat, from: TgUser, text: &str, reply_to: Option<TgMessage>| {
+            TgMessage {
+                message_id,
+                message_thread_id: None,
+                from: Some(from),
+                sender_chat: None,
+                date: 1_700_000_100 + message_id,
+                chat,
+                reply_to_message: reply_to.map(Box::new),
+                edit_date: None,
+                media_group_id: None,
+                text: Some(text.to_owned()),
+                caption: None,
+                photo: None,
+                document: None,
+                video: None,
+                audio: None,
+                voice: None,
+                sticker: None,
+                animation: None,
+                location: None,
+                venue: None,
+                contact: None,
+                poll: None,
+                new_chat_members: None,
+                left_chat_member: None,
+            }
+        };
 
     let dm_chat = || TgChat {
         id: 42,
@@ -1882,8 +2126,13 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
         update_id: 10,
         message: Some(make_msg(10, dm_chat(), alice.clone(), "hi there", None)),
         edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
         callback_query: None,
         message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
     };
     let dm_percept = body
         .translate_update(&dm_upd, None)
@@ -1901,7 +2150,12 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
     // DMs on different adapters share one audience under `VisibleScope`.
     let dm_aud = dm_percept.audience.as_ref().expect("DM audience");
     assert_eq!(dm_aud.members.len(), 2);
-    assert!(dm_aud.members.iter().all(|m| !m.as_str().starts_with("tg:bot:")));
+    assert!(
+        dm_aud
+            .members
+            .iter()
+            .all(|m| !m.as_str().starts_with("tg:bot:"))
+    );
 
     // 2. Group @mention includes "soul" in addressees.
     let mention_upd = TgUpdate {
@@ -1914,8 +2168,13 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
             None,
         )),
         edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
         callback_query: None,
         message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
     };
     let mention_percept = body
         .translate_update(&mention_upd, None)
@@ -1935,8 +2194,13 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
             Some(reply_bot_user),
         )),
         edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
         callback_query: None,
         message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
     };
     let reply_user_percept = body
         .translate_update(&reply_user_upd, None)
@@ -1945,7 +2209,13 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
     assert_eq!(reply_user_percept.addressees, vec![ActorId::new("soul")]);
 
     // 3b. Group reply-to-bot (by EchoRegistry message_id) includes "soul" in addressees.
-    let reply_echo_msg = make_msg(bot_echo_id, group_chat(), bob.clone(), "Bot announcement", None);
+    let reply_echo_msg = make_msg(
+        bot_echo_id,
+        group_chat(),
+        bob.clone(),
+        "Bot announcement",
+        None,
+    );
     let reply_echo_upd = TgUpdate {
         update_id: 13,
         message: Some(make_msg(
@@ -1956,8 +2226,13 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
             Some(reply_echo_msg),
         )),
         edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
         callback_query: None,
         message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
     };
     let reply_echo_percept = body
         .translate_update(&reply_echo_upd, None)
@@ -1976,8 +2251,13 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
             None,
         )),
         edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
         callback_query: None,
         message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
     };
     let ambient_percept = body
         .translate_update(&ambient_upd, None)
@@ -1996,12 +2276,587 @@ fn inbound_sets_addressees_and_audience_for_dm_group_mention_reply_and_ambient()
             Some(human_msg),
         )),
         edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
         callback_query: None,
         message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
     };
     let ambient_reply_percept = body
         .translate_update(&ambient_reply_upd, None)
         .unwrap()
         .expect("ambient reply-to-human percept");
     assert!(ambient_reply_percept.addressees.is_empty());
+}
+
+fn empty_update(update_id: i64) -> TgUpdate {
+    TgUpdate {
+        update_id,
+        message: None,
+        edited_message: None,
+        channel_post: None,
+        edited_channel_post: None,
+        callback_query: None,
+        message_reaction: None,
+        message_reaction_count: None,
+        poll_answer: None,
+        my_chat_member: None,
+    }
+}
+
+fn empty_msg(message_id: i64, chat: TgChat, date: i64) -> TgMessage {
+    TgMessage {
+        message_id,
+        message_thread_id: None,
+        from: None,
+        sender_chat: None,
+        date,
+        chat,
+        reply_to_message: None,
+        edit_date: None,
+        media_group_id: None,
+        text: None,
+        caption: None,
+        photo: None,
+        document: None,
+        video: None,
+        animation: None,
+        audio: None,
+        voice: None,
+        sticker: None,
+        location: None,
+        venue: None,
+        contact: None,
+        poll: None,
+        new_chat_members: None,
+        left_chat_member: None,
+    }
+}
+
+#[test]
+fn channel_posts_reaction_counts_and_membership_updates_are_read_only() {
+    let channel = TgChat {
+        id: -100555,
+        chat_type: "channel".to_owned(),
+        title: Some("Mono News".to_owned()),
+        username: Some("mononews".to_owned()),
+        is_forum: None,
+    };
+    let mut body = TelegramBody::new(
+        BodyId::new(DEFAULT_BODY_ID),
+        RecordingTelegramTransport::default(),
+    )
+    .with_boot_timestamp_ms(1_760_000_000_000);
+
+    // channel_post -> tg:channel:<id>, chat_kind: "channel", read-only
+    let mut post = empty_msg(10, channel.clone(), 1_760_000_001);
+    post.sender_chat = Some(channel.clone());
+    post.text = Some("Hello subscribers".to_owned());
+    let mut upd = empty_update(1);
+    upd.channel_post = Some(post);
+    let p = body.translate_update(&upd, None).unwrap().unwrap();
+    assert_eq!(p.place.as_str(), "tg:channel:-100555");
+    assert!(p.addressees.is_empty());
+    let j: Value = serde_json::from_slice(p.payload.as_bytes()).unwrap();
+    assert_eq!(j["type"], "text");
+    assert_eq!(j["chat_kind"], "channel");
+    assert_eq!(j["chat_title"], "Mono News");
+    assert_eq!(j["sender_name"], "Mono News");
+    assert!(j.get("history").is_none());
+
+    // edited_channel_post -> type: "edit"
+    let mut edited = empty_msg(10, channel.clone(), 1_760_000_001);
+    edited.edit_date = Some(1_760_000_010);
+    edited.text = Some("Hello updated".to_owned());
+    let mut eupd = empty_update(2);
+    eupd.edited_channel_post = Some(edited);
+    let ep = body.translate_update(&eupd, None).unwrap().unwrap();
+    let ej: Value = serde_json::from_slice(ep.payload.as_bytes()).unwrap();
+    assert_eq!(ej["type"], "edit");
+    assert_eq!(ej["target_message_id"], "10");
+    assert_eq!(ej["text"], "Hello updated");
+    assert_eq!(ej["chat_kind"], "channel");
+
+    // message_reaction_count -> reaction percept with counts
+    let mut rcupd = empty_update(3);
+    rcupd.message_reaction_count = Some(TgMessageReactionCountUpdated {
+        chat: channel.clone(),
+        message_id: 10,
+        date: 1_760_000_020,
+        reactions: vec![TgReactionCount {
+            reaction_type: TgReactionType::Emoji {
+                emoji: "🔥".to_owned(),
+            },
+            total_count: 7,
+        }],
+    });
+    let rcp = body.translate_update(&rcupd, None).unwrap().unwrap();
+    let rcj: Value = serde_json::from_slice(rcp.payload.as_bytes()).unwrap();
+    assert_eq!(rcj["type"], "reaction");
+    assert_eq!(rcj["target_message_id"], "10");
+    assert_eq!(rcj["counts"][0]["emoji"], "🔥");
+    assert_eq!(rcj["counts"][0]["count"], 7);
+
+    // my_chat_member is accepted cleanly without spamming percepts
+    let mut mupd = empty_update(4);
+    mupd.my_chat_member = Some(TgChatMemberUpdated {
+        chat: channel,
+        from: TgUser {
+            id: 1,
+            is_bot: false,
+            first_name: "Admin".to_owned(),
+            last_name: None,
+            username: None,
+        },
+        date: 1_760_000_030,
+        old_chat_member: TgChatMember {
+            status: "left".to_owned(),
+            user: TgUser {
+                id: 777_000,
+                is_bot: true,
+                first_name: "Bot".to_owned(),
+                last_name: None,
+                username: None,
+            },
+        },
+        new_chat_member: TgChatMember {
+            status: "administrator".to_owned(),
+            user: TgUser {
+                id: 777_000,
+                is_bot: true,
+                first_name: "Bot".to_owned(),
+                last_name: None,
+                username: None,
+            },
+        },
+    });
+    assert!(
+        body.translate_update_events(&mupd, None)
+            .unwrap()
+            .is_empty()
+    );
+
+    // Channel place is read-only: actions targeting tg:channel:<id> are refused.
+    let res = body
+        .execute(ActionExecuteParams {
+            headers: Waist2Headers::new("act-tg-ch"),
+            action_id: ActionId::new("act-tg-ch"),
+            capability_id: CapabilityId::new("chat.speak"),
+            places: vec![PlaceId::new("tg:channel:-100555")],
+            audience: Audience::new([ActorId::new("soul")]),
+            payload: OpaquePayload::from_bytes(b"nope"),
+            timeout_ms: Some(5_000),
+            h_act: None,
+        })
+        .unwrap();
+    assert_eq!(res.receipt.unwrap().outcome, ReceiptOutcome::Refused);
+}
+
+#[test]
+fn twelve_hour_rule_and_animated_sticker_thumbnails_and_media_types() {
+    let boot_secs: i64 = 1_760_000_000;
+    let dm = TgChat {
+        id: 42,
+        chat_type: "private".to_owned(),
+        title: None,
+        username: None,
+        is_forum: None,
+    };
+    let alice = TgUser {
+        id: 42,
+        is_bot: false,
+        first_name: "Alice".to_owned(),
+        last_name: Some("Tan".to_owned()),
+        username: None,
+    };
+    let mut transport = RecordingTelegramTransport::default();
+    transport
+        .files
+        .insert("thumb-id".to_owned(), b"WEBP_THUMB".to_vec());
+    transport
+        .files
+        .insert("tgs-raw".to_owned(), b"RAW_TGS_DO_NOT_USE".to_vec());
+    transport
+        .files
+        .insert("img-id".to_owned(), b"JPEG".to_vec());
+    let mut body = TelegramBody::new(BodyId::new(DEFAULT_BODY_ID), transport)
+        .with_boot_timestamp_ms((boot_secs as u64) * 1_000);
+
+    // 11h ago -> live (NOT history), keeps soul addressee.
+    let mut m_11h = empty_msg(1, dm.clone(), boot_secs - 11 * 3600);
+    m_11h.from = Some(alice.clone());
+    m_11h.text = Some("pagi".to_owned());
+    let mut u1 = empty_update(1);
+    u1.message = Some(m_11h);
+    let p1 = body.translate_update(&u1, None).unwrap().unwrap();
+    let j1: Value = serde_json::from_slice(p1.payload.as_bytes()).unwrap();
+    assert!(j1.get("history").is_none());
+    assert_eq!(j1["sender_name"], "Alice Tan");
+    assert_eq!(p1.addressees, vec![ActorId::new("soul")]);
+
+    // 13h ago with image -> history: true, empty addressees, metadata_only (no download).
+    let mut m_13h = empty_msg(2, dm.clone(), boot_secs - 13 * 3600);
+    m_13h.from = Some(alice.clone());
+    m_13h.caption = Some("semalam".to_owned());
+    m_13h.photo = Some(vec![TgPhotoSize {
+        file_id: "img-id".to_owned(),
+        file_unique_id: "u1".to_owned(),
+        width: 100,
+        height: 100,
+        file_size: Some(4),
+    }]);
+    let mut u2 = empty_update(2);
+    u2.message = Some(m_13h);
+    let p2 = body.translate_update(&u2, None).unwrap().unwrap();
+    let j2: Value = serde_json::from_slice(p2.payload.as_bytes()).unwrap();
+    assert_eq!(j2["history"], true);
+    assert_eq!(j2["type"], "media");
+    assert_eq!(j2["kind"], "image");
+    assert_eq!(j2["caption"], "semalam");
+    assert_eq!(j2["media"]["custody"], "metadata_only");
+    assert!(p2.addressees.is_empty());
+
+    // Animated (.tgs) sticker with thumbnail -> sends static thumbnail bytes with is_animated: true.
+    let mut m_stk = empty_msg(3, dm.clone(), boot_secs + 1);
+    m_stk.from = Some(alice.clone());
+    m_stk.sticker = Some(TgSticker {
+        file_id: "tgs-raw".to_owned(),
+        file_unique_id: "s1".to_owned(),
+        width: 512,
+        height: 512,
+        is_animated: true,
+        is_video: false,
+        thumbnail: Some(TgPhotoSize {
+            file_id: "thumb-id".to_owned(),
+            file_unique_id: "t1".to_owned(),
+            width: 128,
+            height: 128,
+            file_size: Some(10),
+        }),
+        emoji: Some("😂".to_owned()),
+        set_name: None,
+        file_size: Some(99),
+    });
+    let mut u3 = empty_update(3);
+    u3.message = Some(m_stk);
+    let p3 = body.translate_update(&u3, None).unwrap().unwrap();
+    let j3: Value = serde_json::from_slice(p3.payload.as_bytes()).unwrap();
+    assert_eq!(j3["type"], "sticker");
+    assert_eq!(j3["is_animated"], true);
+    assert_eq!(j3["emoji"], "😂");
+    assert_eq!(j3["mime_type"], "image/webp");
+    assert_eq!(j3["media"]["custody"], "inline_base64");
+    assert_eq!(j3["media"]["byte_len"], b"WEBP_THUMB".len());
+
+    // Video (.webm) sticker without thumbnail -> metadata_only with is_animated: true.
+    let mut m_vstk = empty_msg(4, dm.clone(), boot_secs + 2);
+    m_vstk.from = Some(alice.clone());
+    m_vstk.sticker = Some(TgSticker {
+        file_id: "tgs-raw".to_owned(),
+        file_unique_id: "s2".to_owned(),
+        width: 512,
+        height: 512,
+        is_animated: false,
+        is_video: true,
+        thumbnail: None,
+        emoji: None,
+        set_name: None,
+        file_size: Some(99),
+    });
+    let mut u4 = empty_update(4);
+    u4.message = Some(m_vstk);
+    let p4 = body.translate_update(&u4, None).unwrap().unwrap();
+    let j4: Value = serde_json::from_slice(p4.payload.as_bytes()).unwrap();
+    assert_eq!(j4["type"], "sticker");
+    assert_eq!(j4["is_animated"], true);
+    assert_eq!(j4["media"]["custody"], "metadata_only");
+
+    // Animation (gif), location, contact, poll_create shapes.
+    let mut m_gif = empty_msg(5, dm.clone(), boot_secs + 3);
+    m_gif.from = Some(alice.clone());
+    m_gif.animation = Some(TgAnimation {
+        file_id: "img-id".to_owned(),
+        file_unique_id: "a1".to_owned(),
+        width: 320,
+        height: 240,
+        duration: 2,
+        file_name: Some("wave.mp4".to_owned()),
+        mime_type: Some("video/mp4".to_owned()),
+        file_size: Some(4),
+    });
+    let mut u5 = empty_update(5);
+    u5.message = Some(m_gif);
+    let j5: Value = serde_json::from_slice(
+        body.translate_update(&u5, None)
+            .unwrap()
+            .unwrap()
+            .payload
+            .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(j5["type"], "media");
+    assert_eq!(j5["kind"], "gif");
+    assert_eq!(j5["seconds"], 2);
+
+    let mut m_loc = empty_msg(6, dm.clone(), boot_secs + 4);
+    m_loc.from = Some(alice.clone());
+    m_loc.venue = Some(TgVenue {
+        location: TgLocation {
+            latitude: -6.2,
+            longitude: 106.8,
+        },
+        title: "Monas".to_owned(),
+        address: "Jakarta".to_owned(),
+    });
+    let mut u6 = empty_update(6);
+    u6.message = Some(m_loc);
+    let j6: Value = serde_json::from_slice(
+        body.translate_update(&u6, None)
+            .unwrap()
+            .unwrap()
+            .payload
+            .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(j6["type"], "location");
+    assert_eq!(j6["name"], "Monas");
+    assert_eq!(j6["address"], "Jakarta");
+
+    let mut m_ct = empty_msg(7, dm.clone(), boot_secs + 5);
+    m_ct.from = Some(alice.clone());
+    m_ct.contact = Some(TgContact {
+        phone_number: "+6281234".to_owned(),
+        first_name: "Budi".to_owned(),
+        last_name: None,
+    });
+    let mut u7 = empty_update(7);
+    u7.message = Some(m_ct);
+    let j7: Value = serde_json::from_slice(
+        body.translate_update(&u7, None)
+            .unwrap()
+            .unwrap()
+            .payload
+            .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(j7["type"], "contact");
+    assert_eq!(j7["display_name"], "Budi");
+    assert_eq!(j7["phone"], "+6281234");
+
+    let mut m_poll = empty_msg(8, dm, boot_secs + 6);
+    m_poll.from = Some(alice);
+    m_poll.poll = Some(TgPoll {
+        id: "p1".to_owned(),
+        question: "Makan apa?".to_owned(),
+        options: vec![
+            TgPollOption {
+                text: "Sate".to_owned(),
+                voter_count: 0,
+            },
+            TgPollOption {
+                text: "Bakso".to_owned(),
+                voter_count: 0,
+            },
+        ],
+        allows_multiple_answers: false,
+    });
+    let mut u8 = empty_update(8);
+    u8.message = Some(m_poll);
+    let j8: Value = serde_json::from_slice(
+        body.translate_update(&u8, None)
+            .unwrap()
+            .unwrap()
+            .payload
+            .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(j8["type"], "poll_create");
+    assert_eq!(j8["question"], "Makan apa?");
+    assert_eq!(j8["options"], json!(["Sate", "Bakso"]));
+
+    // poll_answer maps option_ids to labels, and empty option_ids retracts the vote.
+    let mut u_vote = empty_update(9);
+    u_vote.poll_answer = Some(TgPollAnswer {
+        poll_id: "p1".to_owned(),
+        voter_chat: None,
+        user: Some(TgUser {
+            id: 42,
+            is_bot: false,
+            first_name: "Alice".to_owned(),
+            last_name: Some("Tan".to_owned()),
+            username: None,
+        }),
+        option_ids: vec![1],
+    });
+    let pv = body.translate_update(&u_vote, None).unwrap().unwrap();
+    let jv: Value = serde_json::from_slice(pv.payload.as_bytes()).unwrap();
+    assert_eq!(jv["type"], "poll_vote");
+    assert_eq!(jv["poll_message_id"], "8");
+    assert_eq!(jv["selected_options"], json!(["Bakso"]));
+
+    let mut u_retract = empty_update(10);
+    u_retract.poll_answer = Some(TgPollAnswer {
+        poll_id: "p1".to_owned(),
+        voter_chat: None,
+        user: Some(TgUser {
+            id: 42,
+            is_bot: false,
+            first_name: "Alice".to_owned(),
+            last_name: Some("Tan".to_owned()),
+            username: None,
+        }),
+        option_ids: vec![],
+    });
+    let pr = body.translate_update(&u_retract, None).unwrap().unwrap();
+    let jr: Value = serde_json::from_slice(pr.payload.as_bytes()).unwrap();
+    assert_eq!(jr["type"], "poll_vote");
+    assert_eq!(jr["poll_message_id"], "8");
+    assert_eq!(jr["selected_options"], json!([]));
+
+    // video, voice, and audio receive contract shapes.
+    let dm2 = TgChat {
+        id: 42,
+        chat_type: "private".to_owned(),
+        title: None,
+        username: None,
+        is_forum: None,
+    };
+    let alice2 = TgUser {
+        id: 42,
+        is_bot: false,
+        first_name: "Alice".to_owned(),
+        last_name: None,
+        username: None,
+    };
+    let mut m_vid = empty_msg(11, dm2.clone(), boot_secs + 7);
+    m_vid.from = Some(alice2.clone());
+    m_vid.video = Some(TgVideo {
+        file_id: "img-id".to_owned(),
+        file_unique_id: "v1".to_owned(),
+        width: 640,
+        height: 480,
+        duration: 5,
+        file_name: Some("clip.mp4".to_owned()),
+        mime_type: Some("video/mp4".to_owned()),
+        file_size: Some(4),
+    });
+    let mut u_vid = empty_update(11);
+    u_vid.message = Some(m_vid);
+    let j_vid: Value = serde_json::from_slice(
+        body.translate_update(&u_vid, None)
+            .unwrap()
+            .unwrap()
+            .payload
+            .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(j_vid["type"], "media");
+    assert_eq!(j_vid["kind"], "video");
+    assert_eq!(j_vid["seconds"], 5);
+
+    let mut m_vox = empty_msg(12, dm2.clone(), boot_secs + 8);
+    m_vox.from = Some(alice2.clone());
+    m_vox.voice = Some(TgVoice {
+        file_id: "img-id".to_owned(),
+        file_unique_id: "vx1".to_owned(),
+        duration: 3,
+        mime_type: Some("audio/ogg".to_owned()),
+        file_size: Some(4),
+    });
+    let mut u_vox = empty_update(12);
+    u_vox.message = Some(m_vox);
+    let j_vox: Value = serde_json::from_slice(
+        body.translate_update(&u_vox, None)
+            .unwrap()
+            .unwrap()
+            .payload
+            .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(j_vox["type"], "media");
+    assert_eq!(j_vox["kind"], "voice");
+    assert_eq!(j_vox["seconds"], 3);
+
+    let mut m_aud = empty_msg(13, dm2, boot_secs + 9);
+    m_aud.from = Some(alice2);
+    m_aud.audio = Some(body_telegram::TgAudio {
+        file_id: "img-id".to_owned(),
+        file_unique_id: "au1".to_owned(),
+        duration: 120,
+        performer: None,
+        title: None,
+        file_name: Some("song.mp3".to_owned()),
+        mime_type: Some("audio/mpeg".to_owned()),
+        file_size: Some(4),
+    });
+    let mut u_aud = empty_update(13);
+    u_aud.message = Some(m_aud);
+    let j_aud: Value = serde_json::from_slice(
+        body.translate_update(&u_aud, None)
+            .unwrap()
+            .unwrap()
+            .payload
+            .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(j_aud["type"], "media");
+    assert_eq!(j_aud["kind"], "audio");
+    assert_eq!(j_aud["seconds"], 120);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_updates_requests_all_required_allowed_updates() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        let n = sock.read(&mut buf).await.unwrap();
+        let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+        let body = r#"{"ok":true,"result":[]}"#;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        sock.write_all(resp.as_bytes()).await.unwrap();
+        req
+    });
+
+    let base = format!("http://{addr}");
+    tokio::task::spawn_blocking(move || {
+        let mut transport = LiveTelegramTransport::new(base, "TOKEN").unwrap();
+        let updates = transport.get_updates(None, 1).unwrap();
+        assert!(updates.is_empty());
+    })
+    .await
+    .unwrap();
+
+    let raw_req = server.await.unwrap();
+    let (_, body_str) = raw_req.split_once("\r\n\r\n").unwrap();
+    let parsed: Value = serde_json::from_str(body_str).unwrap();
+    let allowed: Vec<&str> = parsed["allowed_updates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    for required in [
+        "message",
+        "edited_message",
+        "channel_post",
+        "edited_channel_post",
+        "callback_query",
+        "message_reaction",
+        "message_reaction_count",
+        "poll_answer",
+        "my_chat_member",
+    ] {
+        assert!(
+            allowed.contains(&required),
+            "missing '{required}' in allowed_updates: {allowed:?}"
+        );
+    }
 }

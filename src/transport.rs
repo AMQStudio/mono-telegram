@@ -25,7 +25,11 @@ pub trait TelegramTransport: Send {
 
     fn get_me(&mut self) -> Result<TgUser, String>;
 
-    fn get_updates(&mut self, offset: Option<i64>, timeout_secs: u64) -> Result<Vec<TgUpdate>, String>;
+    fn get_updates(
+        &mut self,
+        offset: Option<i64>,
+        timeout_secs: u64,
+    ) -> Result<Vec<TgUpdate>, String>;
 
     fn send_chat_action(
         &mut self,
@@ -654,9 +658,8 @@ impl LiveTelegramTransport {
         let text = resp
             .text()
             .map_err(|e| format!("telegram {method} read body error: {}", self.redact(e)))?;
-        let parsed: TgApiResponse<T> = serde_json::from_str(&text).map_err(|e| {
-            format!("telegram {method} invalid JSON (HTTP {status}): {e}")
-        })?;
+        let parsed: TgApiResponse<T> = serde_json::from_str(&text)
+            .map_err(|e| format!("telegram {method} invalid JSON (HTTP {status}): {e}"))?;
         if !parsed.ok {
             let code = parsed.error_code.unwrap_or(status.as_u16().into());
             let desc = parsed
@@ -725,7 +728,17 @@ impl TelegramTransport for LiveTelegramTransport {
     ) -> Result<Vec<TgUpdate>, String> {
         let mut body = json!({
             "timeout": timeout_secs,
-            "allowed_updates": ["message", "edited_message", "callback_query", "message_reaction"]
+            "allowed_updates": [
+                "message",
+                "edited_message",
+                "channel_post",
+                "edited_channel_post",
+                "callback_query",
+                "message_reaction",
+                "message_reaction_count",
+                "poll_answer",
+                "my_chat_member"
+            ]
         });
         if let Some(off) = offset {
             body["offset"] = json!(off);
@@ -830,16 +843,9 @@ impl TelegramTransport for LiveTelegramTransport {
                     form = form.text("parse_mode", pm.clone());
                 }
                 if let Some(rid) = reply_to_message_id {
-                    form = form.text(
-                        "reply_parameters",
-                        json!({ "message_id": rid }).to_string(),
-                    );
+                    form = form.text("reply_parameters", json!({ "message_id": rid }).to_string());
                 }
-                let part = Self::build_part(
-                    data.clone(),
-                    filename.clone(),
-                    mime_type.as_deref(),
-                )?;
+                let part = Self::build_part(data.clone(), filename.clone(), mime_type.as_deref())?;
                 form = form.part(field, part);
                 self.post_multipart(method, form)?
             }
@@ -869,11 +875,8 @@ impl TelegramTransport for LiveTelegramTransport {
                     mime_type,
                 } => {
                     let attach_key = format!("file_{idx}");
-                    let part = Self::build_part(
-                        data.clone(),
-                        filename.clone(),
-                        mime_type.as_deref(),
-                    )?;
+                    let part =
+                        Self::build_part(data.clone(), filename.clone(), mime_type.as_deref())?;
                     upload_parts.push((attach_key.clone(), part));
                     format!("attach://{attach_key}")
                 }
@@ -910,10 +913,7 @@ impl TelegramTransport for LiveTelegramTransport {
                 form = form.text("message_thread_id", tid.to_string());
             }
             if let Some(rid) = reply_to_message_id {
-                form = form.text(
-                    "reply_parameters",
-                    json!({ "message_id": rid }).to_string(),
-                );
+                form = form.text("reply_parameters", json!({ "message_id": rid }).to_string());
             }
             for (key, part) in upload_parts {
                 form = form.part(key, part);
@@ -961,16 +961,9 @@ impl TelegramTransport for LiveTelegramTransport {
                     form = form.text("emoji", em.to_owned());
                 }
                 if let Some(rid) = reply_to_message_id {
-                    form = form.text(
-                        "reply_parameters",
-                        json!({ "message_id": rid }).to_string(),
-                    );
+                    form = form.text("reply_parameters", json!({ "message_id": rid }).to_string());
                 }
-                let part = Self::build_part(
-                    data.clone(),
-                    filename.clone(),
-                    mime_type.as_deref(),
-                )?;
+                let part = Self::build_part(data.clone(), filename.clone(), mime_type.as_deref())?;
                 form = form.part("sticker", part);
                 self.post_multipart("sendSticker", form)?
             }

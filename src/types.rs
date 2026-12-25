@@ -23,6 +23,8 @@ pub enum TelegramTarget {
         chat_id: i64,
         thread_id: Option<i64>,
     },
+    /// Broadcast channel (`tg:channel:<chat_id>`, read-only).
+    Channel { chat_id: i64 },
 }
 
 impl TelegramTarget {
@@ -36,6 +38,10 @@ impl TelegramTarget {
         if let Some(rest) = raw.strip_prefix("tg:dm:") {
             let chat_id = rest.parse::<i64>().ok()?;
             return Some(Self::Dm { chat_id });
+        }
+        if let Some(rest) = raw.strip_prefix("tg:channel:") {
+            let chat_id = rest.parse::<i64>().ok()?;
+            return Some(Self::Channel { chat_id });
         }
         if let Some(rest) = raw.strip_prefix("tg:group:") {
             if let Some((chat_part, topic_part)) = rest.split_once(":topic:") {
@@ -60,7 +66,9 @@ impl TelegramTarget {
     pub const fn chat_id(&self) -> Option<i64> {
         match self {
             Self::System => None,
-            Self::Dm { chat_id } | Self::Group { chat_id, .. } => Some(*chat_id),
+            Self::Dm { chat_id } | Self::Group { chat_id, .. } | Self::Channel { chat_id } => {
+                Some(*chat_id)
+            }
         }
     }
 
@@ -68,7 +76,7 @@ impl TelegramTarget {
     #[must_use]
     pub const fn thread_id(&self) -> Option<i64> {
         match self {
-            Self::System | Self::Dm { .. } => None,
+            Self::System | Self::Dm { .. } | Self::Channel { .. } => None,
             Self::Group { thread_id, .. } => *thread_id,
         }
     }
@@ -79,10 +87,22 @@ impl TelegramTarget {
 pub fn format_telegram_place(chat: &TgChat, message_thread_id: Option<i64>) -> PlaceId {
     if chat.chat_type == "private" {
         PlaceId::new(format!("tg:dm:{}", chat.id))
+    } else if chat.chat_type == "channel" {
+        PlaceId::new(format!("tg:channel:{}", chat.id))
     } else if let Some(tid) = message_thread_id {
         PlaceId::new(format!("tg:group:{}:topic:{tid}", chat.id))
     } else {
         PlaceId::new(format!("tg:group:{}", chat.id))
+    }
+}
+
+/// Returns the contract `chat_kind` label (`"dm"`, `"group"`, or `"channel"`) for `chat`.
+#[must_use]
+pub fn chat_kind_for_chat(chat: &TgChat) -> &'static str {
+    match chat.chat_type.as_str() {
+        "private" => "dm",
+        "channel" => "channel",
+        _ => "group",
     }
 }
 
@@ -525,11 +545,76 @@ pub struct TgSticker {
     #[serde(default)]
     pub is_video: bool,
     #[serde(default)]
+    pub thumbnail: Option<TgPhotoSize>,
+    #[serde(default)]
     pub emoji: Option<String>,
     #[serde(default)]
     pub set_name: Option<String>,
     #[serde(default)]
     pub file_size: Option<u64>,
+}
+
+/// Telegram `Animation` (GIF) object.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TgAnimation {
+    pub file_id: String,
+    #[serde(default)]
+    pub file_unique_id: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub duration: u32,
+    #[serde(default)]
+    pub file_name: Option<String>,
+    #[serde(default)]
+    pub mime_type: Option<String>,
+    #[serde(default)]
+    pub file_size: Option<u64>,
+}
+
+/// Telegram `Location` object.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TgLocation {
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+/// Telegram `Venue` object.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TgVenue {
+    pub location: TgLocation,
+    pub title: String,
+    pub address: String,
+}
+
+/// Telegram `Contact` object.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TgContact {
+    pub phone_number: String,
+    pub first_name: String,
+    #[serde(default)]
+    pub last_name: Option<String>,
+}
+
+/// Telegram `PollOption` object.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TgPollOption {
+    pub text: String,
+    #[serde(default)]
+    pub voter_count: u64,
+}
+
+/// Telegram `Poll` object.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TgPoll {
+    pub id: String,
+    pub question: String,
+    #[serde(default)]
+    pub options: Vec<TgPollOption>,
+    #[serde(default)]
+    pub allows_multiple_answers: bool,
 }
 
 /// Telegram `Message` object (subset needed for Waist-2 translation).
@@ -561,11 +646,21 @@ pub struct TgMessage {
     #[serde(default)]
     pub video: Option<TgVideo>,
     #[serde(default)]
+    pub animation: Option<TgAnimation>,
+    #[serde(default)]
     pub audio: Option<TgAudio>,
     #[serde(default)]
     pub voice: Option<TgVoice>,
     #[serde(default)]
     pub sticker: Option<TgSticker>,
+    #[serde(default)]
+    pub location: Option<TgLocation>,
+    #[serde(default)]
+    pub venue: Option<TgVenue>,
+    #[serde(default)]
+    pub contact: Option<TgContact>,
+    #[serde(default)]
+    pub poll: Option<TgPoll>,
     #[serde(default)]
     pub new_chat_members: Option<Vec<TgUser>>,
     #[serde(default)]
@@ -631,6 +726,46 @@ pub struct TgMessageReactionUpdated {
     pub new_reaction: Vec<TgReactionType>,
 }
 
+/// Telegram `ReactionCount` object for anonymous reaction count updates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TgReactionCount {
+    #[serde(rename = "type")]
+    pub reaction_type: TgReactionType,
+    pub total_count: u64,
+}
+
+/// Telegram `MessageReactionCountUpdated` object.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TgMessageReactionCountUpdated {
+    pub chat: TgChat,
+    pub message_id: i64,
+    pub date: i64,
+    #[serde(default)]
+    pub reactions: Vec<TgReactionCount>,
+}
+
+/// Telegram `ChatMemberUpdated` object (`my_chat_member`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TgChatMemberUpdated {
+    pub chat: TgChat,
+    pub from: TgUser,
+    pub date: i64,
+    pub old_chat_member: TgChatMember,
+    pub new_chat_member: TgChatMember,
+}
+
+/// Telegram `PollAnswer` object for non-anonymous poll vote updates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TgPollAnswer {
+    pub poll_id: String,
+    #[serde(default)]
+    pub voter_chat: Option<TgChat>,
+    #[serde(default)]
+    pub user: Option<TgUser>,
+    #[serde(default)]
+    pub option_ids: Vec<u32>,
+}
+
 /// Telegram `Update` object from `getUpdates`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TgUpdate {
@@ -640,9 +775,19 @@ pub struct TgUpdate {
     #[serde(default)]
     pub edited_message: Option<TgMessage>,
     #[serde(default)]
+    pub channel_post: Option<TgMessage>,
+    #[serde(default)]
+    pub edited_channel_post: Option<TgMessage>,
+    #[serde(default)]
     pub callback_query: Option<TgCallbackQuery>,
     #[serde(default)]
     pub message_reaction: Option<TgMessageReactionUpdated>,
+    #[serde(default)]
+    pub message_reaction_count: Option<TgMessageReactionCountUpdated>,
+    #[serde(default)]
+    pub poll_answer: Option<TgPollAnswer>,
+    #[serde(default)]
+    pub my_chat_member: Option<TgChatMemberUpdated>,
 }
 
 /// Telegram `File` object returned by `getFile`.

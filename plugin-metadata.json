@@ -3,7 +3,7 @@
   "id": "telegram",
   "canonical_name": "Telegram",
   "fallback": ["requested", "en", "canonical_name"],
-  "icon_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M21.5 3.5 2.5 11l6.5 2.5L18 7l-6.5 8.5 5 4.5 5-16.5z\"/><path d=\"M9 13.5v4.5l2.5-2.5\"/></svg>",
+  "icon_svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"11.5\" fill=\"#fff\"/><path fill=\"#26A5E4\" d=\"M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z\"/></svg>",
   "assistant_scope": "per_assistant",
   "config_schema": [
     {
@@ -116,8 +116,8 @@
   "locales": {
     "en": {
       "display_name": "Telegram",
-      "summary": "Talk with your agent in Telegram private chats and groups.",
-      "description": "Lets people reach the agent where they already chat: send and receive messages, reactions, polls, media and stickers, with typing indicators and inline approvals.",
+      "summary": "Talk with your assistant in Telegram private chats and groups.",
+      "description": "Lets people reach the assistant where they already chat: send and receive messages, reactions, polls, media and stickers, with typing indicators, inline approvals, and read-only channel posts (where the bot is admin). Note: the Telegram Bot API gives no chat history; Telegram keeps pending getUpdates for at most 24 hours.",
       "setup_guidance": "Create a bot with BotFather, then set TELEGRAM_BOT_TOKEN for the Gateway preset. Add the bot to groups where you want it to participate.",
       "permissions": "The bot can only see messages in chats it is added to and acts with the permissions Telegram grants bots in those chats. Approvals from people are recorded on the linked actor identity.",
       "labels": {
@@ -134,9 +134,9 @@
     },
     "id": {
       "display_name": "Telegram",
-      "summary": "Ngobrol dengan agen Anda di chat pribadi dan grup Telegram.",
-      "description": "Membiarkan orang menjangkau agen di aplikasi chat yang sudah mereka pakai: mengirim dan menerima pesan, reaksi, polling, media dan stiker, dengan indikator mengetik dan persetujuan inline.",
-      "setup_guidance": "Buat bot dengan BotFather, lalu atur TELEGRAM_BOT_TOKEN untuk preset Gateway. Tambahkan bot ke grup tempat Anda ingin bot ikut serta.",
+      "summary": "Ngobrol dengan asisten kamu di chat pribadi dan grup Telegram.",
+      "description": "Membiarkan orang menjangkau asisten di aplikasi chat yang sudah mereka pakai: mengirim dan menerima pesan, reaksi, polling, media, stiker, indikator mengetik, persetujuan inline, dan membaca postingan kanal (jika bot menjadi admin). Catatan: Bot API Telegram tidak menyediakan riwayat chat; Telegram hanya menyimpan pembaruan getUpdates yang tertunda paling lama 24 jam.",
+      "setup_guidance": "Buat bot dengan BotFather, lalu atur TELEGRAM_BOT_TOKEN untuk preset Gateway. Tambahkan bot ke grup tempat kamu ingin bot ikut serta.",
       "permissions": "Bot hanya dapat melihat pesan di chat tempat bot ditambahkan dan bertindak sesuai izin yang diberikan Telegram kepada bot di chat tersebut. Persetujuan dari orang dicatat pada identitas aktor yang terhubung.",
       "labels": {
         "chat.speak": "Kirim Pesan",
@@ -156,23 +156,5 @@
     "waist2": "monoharness.body.v1",
     "protocol_version": "1.0",
     "capabilities": ["chat.speak", "chat.send_buttons", "chat.react", "chat.typing", "chat.send_media", "chat.send_sticker", "chat.send_poll", "chat.edit", "chat.delete"]
-  },
-  "capability_meta": {
-    "chat.speak": {
-      "activity_label_i18n": { "en": "Sending Telegram message", "id": "Mengirim pesan Telegram" },
-      "completed_label_i18n": { "en": "Sent Telegram message", "id": "Mengirim pesan Telegram" }
-    },
-    "chat.send_media": {
-      "activity_label_i18n": { "en": "Sending Telegram media", "id": "Mengirim media Telegram" },
-      "completed_label_i18n": { "en": "Sent Telegram media", "id": "Mengirim media Telegram" }
-    },
-    "chat.send_poll": {
-      "activity_label_i18n": { "en": "Sending Telegram poll", "id": "Mengirim polling Telegram" },
-      "completed_label_i18n": { "en": "Sent Telegram poll", "id": "Mengirim polling Telegram" }
-    },
-    "chat.react": {
-      "activity_label_i18n": { "en": "Reacting on Telegram", "id": "Memberi reaksi di Telegram" },
-      "completed_label_i18n": { "en": "Reacted on Telegram", "id": "Memberi reaksi di Telegram" }
-    }
   }
 }

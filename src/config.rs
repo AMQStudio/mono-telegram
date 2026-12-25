@@ -165,8 +165,9 @@ impl TelegramPluginConfig {
                     cfg.version = parsed;
                 }
                 "default_parse_mode" => {
-                    let parsed = parse_toml_string(val)
-                        .map_err(|e| format!("line {line_no}: invalid 'default_parse_mode': {e}"))?;
+                    let parsed = parse_toml_string(val).map_err(|e| {
+                        format!("line {line_no}: invalid 'default_parse_mode': {e}")
+                    })?;
                     cfg.default_parse_mode = if parsed.trim().is_empty() {
                         None
                     } else {
@@ -280,7 +281,10 @@ fn parse_toml_string(raw: &str) -> Result<String, String> {
         }
         return Ok(out);
     }
-    if let Some(inner) = trimmed.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+    if let Some(inner) = trimmed
+        .strip_prefix('\'')
+        .and_then(|s| s.strip_suffix('\''))
+    {
         return Ok(inner.to_owned());
     }
     Err("expected quoted string".to_owned())
@@ -328,4 +332,3 @@ mod tests {
         assert!(err.contains("unsupported config version 99"));
     }
 }
-

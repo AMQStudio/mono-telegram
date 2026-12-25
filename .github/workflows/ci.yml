@@ -23,7 +23,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      # No fmt gate yet: MonoHarness sources are fmt-dirty under current stable rustfmt (pre-existing upstream drift); re-add after upstream `cargo fmt` normalization.
+      - working-directory: mono-telegram
+        run: cargo fmt --check
       - working-directory: mono-telegram
         run: cargo clippy --all-targets -- -D warnings
       - working-directory: mono-telegram
