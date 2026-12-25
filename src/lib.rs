@@ -778,6 +778,13 @@ impl<T: TelegramTransport> TelegramBody<T> {
         if let Some(ref qt) = quoted_text {
             payload_obj.insert("quoted_text".to_owned(), json!(qt));
         }
+        let quoted_from = msg.reply_to_message.as_ref().and_then(|r| {
+            let name = format_sender_name(r.from.as_ref(), r.sender_chat.as_ref())?;
+            Some(json!({ "name": name, "me": self.is_self_user(r.from.as_ref()) }))
+        });
+        if let Some(from) = quoted_from {
+            payload_obj.insert("quoted_from".to_owned(), from);
+        }
         if is_history {
             payload_obj.insert("history".to_owned(), json!(true));
         }
