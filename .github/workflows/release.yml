@@ -73,7 +73,7 @@ jobs:
           STAGE="mono-telegram-${TAG}-${TARGET}"
           mkdir -p "${STAGE}"
           cp "mono-telegram/target/${TARGET}/release/body-telegram" "${STAGE}/body-telegram"
-          cp mono-telegram/LICENSE mono-telegram/README.md mono-telegram/mono.plugin.toml "${STAGE}/"
+          cp mono-telegram/LICENSE mono-telegram/README.md mono-telegram/mono.plugin.toml mono-telegram/plugin-metadata.json "${STAGE}/"
           tar -czf "${STAGE}.tar.gz" "${STAGE}"
           sha256sum "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256"
           {
@@ -93,7 +93,7 @@ jobs:
           $stage = "mono-telegram-$tag-$env:TARGET"
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Copy-Item "mono-telegram\target\$env:TARGET\release\body-telegram.exe" "$stage\body-telegram.exe"
-          Copy-Item mono-telegram\LICENSE, mono-telegram\README.md, mono-telegram\mono.plugin.toml "$stage\"
+          Copy-Item mono-telegram\LICENSE, mono-telegram\README.md, mono-telegram\mono.plugin.toml, mono-telegram\plugin-metadata.json "$stage\"
           Compress-Archive -Path $stage -DestinationPath "$stage.zip" -Force
           $hash = (Get-FileHash -Path "$stage.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $stage.zip" | Set-Content -Path "$stage.zip.sha256" -NoNewline
