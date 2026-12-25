@@ -80,9 +80,11 @@ fn mono_plugin_manifest_matches_advertised_capabilities() {
             current_cap = Some(cap_id.to_owned());
             continue;
         }
-        let cap_id = current_cap
-            .as_deref()
-            .unwrap_or_else(|| panic!("key outside section on line {line_no}: {line}"));
+        let Some(cap_id) = current_cap.as_deref() else {
+            // What the plugin is, before the first section.
+            assert_eq!(line, "kind = \"adapter\"", "line {line_no}");
+            continue;
+        };
         let (k, v) = line
             .split_once('=')
             .unwrap_or_else(|| panic!("invalid assignment on line {line_no}: {line}"));

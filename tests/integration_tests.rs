@@ -2000,12 +2000,12 @@ fn handshake_is_answered_while_getme_never_returns() {
         "handshake took {:?}",
         started.elapsed()
     );
-    assert!(
-        seen.lock()
-            .unwrap()
-            .iter()
-            .any(|(p, _)| p.ends_with("/getMe"))
-    );
+    // The call goes out beside the handshake, so it may come a little later.
+    let asked = || (seen.lock().unwrap().iter()).any(|(path, _)| path.ends_with("/getMe"));
+    while !asked() && started.elapsed() < Duration::from_secs(8) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(asked());
     drop(stdin);
     let _ = child.kill();
     let _ = child.wait();
