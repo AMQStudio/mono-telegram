@@ -1,13 +1,19 @@
 # Mono-Telegram
 
-Telegram Waist-2 (`monoharness.body.v1`) body binary `body-telegram` — extracted from MonoHarness `plugins/telegram` into its own repository. Plugin id in MonoHarness Gateway remains `telegram`; binary name, config name (`plugins/telegram.toml` via `MONOHARNESS_PLUGIN_CONFIG`), state directory (`MONOHARNESS_PLUGIN_STATE_DIR`), and wire format are unchanged, so existing state/pairing keep working.
+Connects a Telegram bot to an assistant of MonoHarness. People write to the bot, in private or in groups, and the assistant answers.
+
+## Connect a bot
+
+Create a bot with [@BotFather](https://t.me/BotFather), then give its token on the plugin's page in MonoHarness. A bot sees only the chats it was added to, and nothing that was written before.
 
 ## Build / test
 
-Requires the sibling SDK repository (unpublished gate, see `EXTRACTION.md`):
+Needs [`mono-sdk`](https://github.com/AMQStudio/mono-sdk) in a folder next to this one:
 
 ```sh
-# layout: <staging>/Mono-SDK  <staging>/Mono-Telegram
+git clone https://github.com/AMQStudio/mono-sdk
+git clone https://github.com/AMQStudio/mono-telegram
+cd mono-telegram
 cargo test
 cargo build --release   # produces body-telegram
 ```
@@ -29,7 +35,7 @@ Offline smoke (no token, pure NDJSON on stdout):
 - Token: `--token-env TELEGRAM_BOT_TOKEN` (Gateway preset default) or env `TELEGRAM_BOT_TOKEN`.
 - Config file: `MONOHARNESS_PLUGIN_CONFIG` (auto-generates a commented default `telegram.toml`).
 - State: `MONOHARNESS_PLUGIN_STATE_DIR` (fallback `MONOHARNESS_BODY_STATE_DIR` via `monoharness-body-kit`).
-- Optional: `MONOHARNESS_TG_USERNAME_ACTORS="username=actor_id,..."` maps Telegram usernames to Waist-2 actor ids (case-insensitive, `@` optional); unset falls back to `tg:user:<numeric_id>`. See `docs/owner-delta-telegram.patch`.
+- Optional: `MONOHARNESS_TG_USERNAME_ACTORS="username=actor_id,..."` maps Telegram usernames to Waist-2 actor ids (case-insensitive, `@` optional); unset falls back to `tg:user:<numeric_id>`.
 - Capability metadata (`kind`, `spill`, `label`) is declared in `mono.plugin.toml`.
 
 ## Conformance
