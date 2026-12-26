@@ -22,11 +22,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          # The oldest system the program runs on: Ubuntu 22.04, Debian 12 and newer.
+          - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
             ext: ""
-          - os: ubuntu-24.04-arm
+          - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             archive: tar.gz
             ext: ""
@@ -60,6 +61,16 @@ jobs:
       - name: Build body-telegram (release)
         working-directory: mono-telegram
         run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Check that older Linux systems can run it
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          newest="$(objdump -T "mono-telegram/target/${TARGET}/release/body-telegram" | grep -oE 'GLIBC_2\.[0-9]+' | sort -Vu | tail -1)"
+          echo "needs $newest"
+          [ "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1)" = GLIBC_2.35 ]
 
       - name: Package release archive (Unix)
         if: matrix.archive == 'tar.gz'
