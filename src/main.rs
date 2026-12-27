@@ -136,6 +136,12 @@ impl StdioRpcBridge {
     }
 }
 
+/// Whether the gateway could not take a message just now: it is stopping, or has too much to do.
+/// Any other answer is final.
+fn comes_too_early(err: &str) -> bool {
+    !err.starts_with("Gateway RPC error [") || err.starts_with("Gateway RPC error [-32099]")
+}
+
 impl BlobResolver for StdioRpcBridge {
     fn fetch_blob(&self, blob_ref: &str) -> Result<Vec<u8>, String> {
         let blob_ref_owned = blob_ref.to_owned();
@@ -293,7 +299,7 @@ fn run_live(args: CliArgs, token: String) -> Result<(), String> {
                 match poll_transport.get_updates(offset, poll_timeout_secs) {
                     Ok(updates) => {
                         for upd in updates {
-                            offset = Some(upd.update_id.saturating_add(1));
+                            let mut kept = true;
                             let translated = {
                                 let mut guard = body_poll.lock().expect("body lock");
                                 guard.translate_update_events(&upd, Some(&mut stager_poll))
@@ -311,6 +317,7 @@ fn run_live(args: CliArgs, token: String) -> Result<(), String> {
                                                     )
                                                 }) {
                                                     eprintln!("body-telegram percept/emit failed: {err}");
+                                                    kept &= !comes_too_early(&err);
                                                 }
                                             }
                                             OutboundTelegramEvent::ApprovalResolve(outbound) => {
@@ -357,6 +364,12 @@ fn run_live(args: CliArgs, token: String) -> Result<(), String> {
                                     eprintln!("body-telegram translate_update error: {err}");
                                 }
                             }
+                            if !kept {
+                                // Telegram forgets what is asked past. It gives this one again.
+                                sleep_unless_shutdown(&shutdown_poll, Duration::from_secs(1));
+                                break;
+                            }
+                            offset = Some(upd.update_id.saturating_add(1));
                         }
                     }
                     Err(err) => {
