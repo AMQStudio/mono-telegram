@@ -242,7 +242,8 @@ pub struct TelegramBody<T: TelegramTransport> {
     group_members: HashMap<i64, BTreeSet<ActorId>>,
     seeded_admin_chats: HashSet<i64>,
     poll_cache: HashMap<String, CachedTgPoll>,
-    echo_registry: EchoRegistry,
+    /// The messages sent by the bot, for each chat: Telegram numbers messages within a chat.
+    echo_registries: HashMap<i64, EchoRegistry>,
     barge_in: BargeInToken,
     held_actions: HashSet<ActionId>,
     pending_approvals: HashMap<String, PendingApprovalBinding>,
@@ -273,7 +274,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
             group_members: HashMap::new(),
             seeded_admin_chats: HashSet::new(),
             poll_cache: HashMap::new(),
-            echo_registry: EchoRegistry::default(),
+            echo_registries: HashMap::new(),
             barge_in: BargeInToken::new(),
             held_actions: HashSet::new(),
             pending_approvals: HashMap::new(),
@@ -387,10 +388,17 @@ impl<T: TelegramTransport> TelegramBody<T> {
         format_bot_actor(self.bot_user.as_ref().map(|u| u.id))
     }
 
-    /// Returns a reference to the [`EchoRegistry`].
+    /// Keeps the number that Telegram gave to part `index` of what `action` sent to the chat.
+    fn remember_sent(&mut self, chat_id: i64, pid: &str, action: &ActionId, index: usize) {
+        let at = Time::from_millis(self.clock_now_ms);
+        let sent_here = self.echo_registries.entry(chat_id).or_default();
+        sent_here.register_echo(pid, action.clone(), index, at);
+    }
+
+    /// The messages that the bot sent to a chat.
     #[must_use]
-    pub fn echo_registry(&self) -> &EchoRegistry {
-        &self.echo_registry
+    pub fn echo_registry(&self, chat_id: i64) -> Option<&EchoRegistry> {
+        self.echo_registries.get(&chat_id)
     }
 
     /// Seeds or updates the cached audience for a Telegram group chat.
@@ -668,7 +676,8 @@ impl<T: TelegramTransport> TelegramBody<T> {
             return Ok(None);
         }
         let msg_pid = msg.message_id.to_string();
-        if !is_edited && self.echo_registry.is_self_echo(&msg_pid) {
+        let sent_here = self.echo_registries.get(&msg.chat.id);
+        if !is_edited && sent_here.is_some_and(|sent| sent.is_self_echo(&msg_pid)) {
             return Ok(None);
         }
 
@@ -747,14 +756,22 @@ impl<T: TelegramTransport> TelegramBody<T> {
             .is_some_and(|r| self.is_self_user(r.from.as_ref()))
             || reply_to_pid
                 .as_deref()
-                .and_then(|pid| self.echo_registry.resolve_reply_to(pid))
+                .and_then(|pid| {
+                    self.echo_registries
+                        .get(&msg.chat.id)?
+                        .resolve_reply_to(pid)
+                })
                 .is_some();
         if !is_history && !is_channel && reply_to_bot && !addressees.contains(&soul_actor) {
             addressees.push(soul_actor);
         }
         let correlation_id = reply_to_pid
             .as_deref()
-            .and_then(|pid| self.echo_registry.resolve_reply_to(pid))
+            .and_then(|pid| {
+                self.echo_registries
+                    .get(&msg.chat.id)?
+                    .resolve_reply_to(pid)
+            })
             .map(|rec| CorrelationId::new(rec.action_id.as_str()))
             .or_else(|| Some(CorrelationId::new(format!("tg-msg-{}", msg.message_id))));
 
@@ -1005,7 +1022,10 @@ impl<T: TelegramTransport> TelegramBody<T> {
         };
 
         let correlation_id = message_id
-            .and_then(|mid| self.echo_registry.resolve_reply_to(&mid.to_string()))
+            .and_then(|mid| {
+                let chat = &cq.message.as_ref()?.chat;
+                (self.echo_registries.get(&chat.id)?).resolve_reply_to(&mid.to_string())
+            })
             .map(|rec| CorrelationId::new(rec.action_id.as_str()))
             .or_else(|| Some(CorrelationId::new(format!("tg-cb-{}", cq.id))));
 
@@ -1086,8 +1106,9 @@ impl<T: TelegramTransport> TelegramBody<T> {
             .collect();
 
         let correlation_id = self
-            .echo_registry
-            .resolve_reply_to(&mr.message_id.to_string())
+            .echo_registries
+            .get(&mr.chat.id)
+            .and_then(|sent| sent.resolve_reply_to(&mr.message_id.to_string()))
             .map(|rec| CorrelationId::new(rec.action_id.as_str()))
             .or_else(|| {
                 Some(CorrelationId::new(format!(
@@ -1675,7 +1696,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
             TELEGRAM_TEXT_CAP,
             &mut sender,
             &self.barge_in,
-            &mut self.echo_registry,
+            self.echo_registries.entry(chat_id).or_default(),
             params.h_act,
             Time::from_millis(self.clock_now_ms),
         )
@@ -1762,12 +1783,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
         ) {
             Ok(msg_id) => {
                 let pid = msg_id.to_string();
-                self.echo_registry.register_echo(
-                    pid.clone(),
-                    params.action_id.clone(),
-                    0,
-                    Time::from_millis(self.clock_now_ms),
-                );
+                self.remember_sent(chat_id, &pid, &params.action_id, 0);
                 done_result(
                     params.action_id,
                     params.capability_id,
@@ -2045,11 +2061,11 @@ impl<T: TelegramTransport> TelegramBody<T> {
                     Ok(ids) => {
                         for id in ids {
                             let pid = id.to_string();
-                            self.echo_registry.register_echo(
-                                pid.clone(),
-                                params.action_id.clone(),
+                            self.remember_sent(
+                                chat_id,
+                                &pid,
+                                &params.action_id,
                                 delivered_pids.len(),
-                                Time::from_millis(self.clock_now_ms),
                             );
                             delivered_pids.push(pid);
                         }
@@ -2078,12 +2094,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
             ) {
                 Ok(id) => {
                     let pid = id.to_string();
-                    self.echo_registry.register_echo(
-                        pid.clone(),
-                        params.action_id.clone(),
-                        delivered_pids.len(),
-                        Time::from_millis(self.clock_now_ms),
-                    );
+                    self.remember_sent(chat_id, &pid, &params.action_id, delivered_pids.len());
                     delivered_pids.push(pid);
                 }
                 Err(err) => {
@@ -2110,12 +2121,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
             ) {
                 Ok(id) => {
                     let pid = id.to_string();
-                    self.echo_registry.register_echo(
-                        pid.clone(),
-                        params.action_id.clone(),
-                        delivered_pids.len(),
-                        Time::from_millis(self.clock_now_ms),
-                    );
+                    self.remember_sent(chat_id, &pid, &params.action_id, delivered_pids.len());
                     delivered_pids.push(pid);
                 }
                 Err(err) => {
@@ -2205,12 +2211,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
         ) {
             Ok(msg_id) => {
                 let pid = msg_id.to_string();
-                self.echo_registry.register_echo(
-                    pid.clone(),
-                    params.action_id.clone(),
-                    0,
-                    Time::from_millis(self.clock_now_ms),
-                );
+                self.remember_sent(chat_id, &pid, &params.action_id, 0);
                 done_result(
                     params.action_id,
                     params.capability_id,
@@ -2266,12 +2267,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
         match self.transport.send_poll(chat_id, thread_id, &payload) {
             Ok(msg_id) => {
                 let pid = msg_id.to_string();
-                self.echo_registry.register_echo(
-                    pid.clone(),
-                    params.action_id.clone(),
-                    0,
-                    Time::from_millis(self.clock_now_ms),
-                );
+                self.remember_sent(chat_id, &pid, &params.action_id, 0);
                 done_result(
                     params.action_id,
                     params.capability_id,
@@ -2473,12 +2469,7 @@ impl<T: TelegramTransport> TelegramBody<T> {
         ) {
             Ok(msg_id) => {
                 let pid = msg_id.to_string();
-                self.echo_registry.register_echo(
-                    pid.clone(),
-                    params.action_id.clone(),
-                    0,
-                    Time::from_millis(self.clock_now_ms),
-                );
+                self.remember_sent(chat_id, &pid, &params.action_id, 0);
                 self.insert_pending_approval(PendingApprovalBinding {
                     action_id: payload.action_id.clone(),
                     h_act: payload.h_act,

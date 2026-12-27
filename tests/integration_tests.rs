@@ -119,8 +119,8 @@ fn chat_speak_split_bubble_typing_buttons_and_echo_registration() {
     assert_eq!(receipt.delivered_units, Some(2));
     let pids = extract_receipt_pids(&receipt);
     assert_eq!(pids.len(), 2);
-    assert!(body.echo_registry().is_self_echo(&pids[0]));
-    assert!(body.echo_registry().is_self_echo(&pids[1]));
+    assert!(body.echo_registry(-100123).unwrap().is_self_echo(&pids[0]));
+    assert!(body.echo_registry(-100123).unwrap().is_self_echo(&pids[1]));
 
     let calls = body.transport().snapshot_calls();
     assert!(matches!(
@@ -488,6 +488,41 @@ fn errors_unknown_capability_empty_audience_and_unowned_place() {
         peer_expertise_margin: None,
     };
     assert!(body.on_percept(foreign_percept).is_err());
+}
+
+/// Every supergroup numbers its messages itself, so a person's message there can have the number
+/// of one that the bot sent in another chat.
+#[test]
+fn a_message_is_heard_though_the_bot_sent_one_with_its_number_elsewhere() {
+    let transport = RecordingTelegramTransport::new(777_000, "mono_tg_bot");
+    let mut body = TelegramBody::new(BodyId::new("body-telegram"), transport)
+        .with_boot_timestamp_ms(1_700_000_000_000);
+    body.init_bot_identity().unwrap();
+    let speak = make_exec("act-1", "chat.speak", "tg:dm:42", b"Hello".to_vec());
+    let sent = body.execute(speak).unwrap().receipt.unwrap();
+    let number: i64 = extract_receipt_pids(&sent)[0].parse().unwrap();
+
+    let written_in = |chat_id: i64| -> TgUpdate {
+        serde_json::from_value(json!({
+            "update_id": 1,
+            "message": {
+                "message_id": number,
+                "from": { "id": 88, "is_bot": false, "first_name": "Budi" },
+                "date": 1_700_000_000,
+                "chat": { "id": chat_id, "type": "supergroup", "title": "Shop" },
+                "text": "@mono_tg_bot how much is it?"
+            }
+        }))
+        .unwrap()
+    };
+    let heard = body.translate_update(&written_in(-100_999), None).unwrap();
+    assert!(heard.is_some(), "a question in the group is dropped");
+    // In the chat it was sent to, the number still means the bot's own message.
+    assert!(
+        body.translate_update(&written_in(42), None)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
