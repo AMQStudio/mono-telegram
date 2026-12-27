@@ -1909,6 +1909,13 @@ type SeenRequests = Arc<Mutex<Vec<(String, std::time::Instant)>>>;
 fn fake_telegram(
     handler: impl Fn(&str, usize) -> Option<(u16, String)> + Send + Sync + 'static,
 ) -> (String, SeenRequests) {
+    fake_telegram_with_body(move |path, _, n| handler(path, n))
+}
+
+/// Like [`fake_telegram`], with the body of each request.
+fn fake_telegram_with_body(
+    handler: impl Fn(&str, &[u8], usize) -> Option<(u16, String)> + Send + Sync + 'static,
+) -> (String, SeenRequests) {
     use std::io::{BufRead, BufReader, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1948,7 +1955,7 @@ fn fake_telegram(
                     s.push((path.clone(), std::time::Instant::now()));
                     s.len()
                 };
-                match handler(&path, n) {
+                match handler(&path, &body, n) {
                     Some((status, body)) => {
                         let resp = format!(
                             "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -2044,6 +2051,70 @@ fn handshake_is_answered_while_getme_never_returns() {
     drop(stdin);
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Telegram forgets a message once a later one is asked for, so that waits until it is kept.
+#[test]
+fn a_message_the_gateway_could_not_take_is_read_again() {
+    use std::io::{BufRead, BufReader, Write as _};
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    let (base, _seen) = fake_telegram_with_body(|path, body, _| {
+        let result = if path.ends_with("/getMe") {
+            json!({ "id": 7, "is_bot": true, "first_name": "Bot", "username": "bot" })
+        } else {
+            let asked: Value = serde_json::from_slice(body).unwrap_or_default();
+            if asked["offset"].as_i64().unwrap_or(0) <= 5 {
+                let alice = json!({ "id": 42, "is_bot": false, "first_name": "Alice" });
+                json!([{ "update_id": 5, "message": {
+                    "message_id": 1, "from": alice, "text": "hello",
+                    "chat": { "id": 42, "type": "private", "first_name": "Alice" },
+                    "date": 4_000_000_000_i64,
+                } }])
+            } else {
+                std::thread::sleep(Duration::from_millis(50));
+                json!([])
+            }
+        };
+        Some((200, json!({ "ok": true, "result": result }).to_string()))
+    });
+    let temp = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_body-telegram"))
+        .args(["--api-base", &base, "--token-env", "TG_TEST_TOKEN"])
+        .env("TG_TEST_TOKEN", "123:abc")
+        .env("MONOHARNESS_PLUGIN_CONFIG", temp.path().join("tg.toml"))
+        .env("MONOHARNESS_PLUGIN_STATE_DIR", temp.path().join("state"))
+        .env_remove("MONOHARNESS_BODY_STATE_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let stdout = child.stdout.take().unwrap();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let said: Value = serde_json::from_str(&line).unwrap();
+            if said["method"] == "percept/emit" {
+                let _ = tx.send(said["id"].clone());
+            }
+        }
+    });
+    let emitted = || rx.recv_timeout(Duration::from_secs(5));
+
+    let first = emitted().expect("the message");
+    let busy = json!({ "code": -32099, "message": "ingress queue back-pressure" });
+    let answer = json!({ "jsonrpc": "2.0", "id": first, "error": busy });
+    writeln!(stdin, "{answer}").unwrap();
+    let again = emitted().expect("the message once more");
+    let answer = json!({ "jsonrpc": "2.0", "id": again, "result": { "accepted": true } });
+    writeln!(stdin, "{answer}").unwrap();
+    let more = rx.recv_timeout(Duration::from_millis(1_500));
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(more.is_err(), "a kept message is not read again");
 }
 
 #[test]
