@@ -15,6 +15,18 @@ use crate::types::{
 
 /// Default Telegram Bot API base URL.
 pub const DEFAULT_TELEGRAM_API_BASE: &str = "https://api.telegram.org";
+/// How a failure begins when the plugin knows for certain that nothing was sent.
+pub const NOT_SENT_PREFIX: &str = "nothing was sent";
+
+fn format_request_error(method: &str, token: &str, kind: &str, err: reqwest::Error) -> String {
+    let certain = err.is_connect() || err.is_dns() || err.is_builder();
+    let msg = format!("telegram {method} {kind}: {}", redact_token(token, err));
+    if certain {
+        format!("{NOT_SENT_PREFIX}: {msg}")
+    } else {
+        msg
+    }
+}
 
 /// Transport interface covering all Telegram Bot API endpoints used by `body-telegram`.
 pub trait TelegramTransport: Send {
@@ -626,7 +638,7 @@ impl LiveTelegramTransport {
             .post(self.method_url(method))
             .json(body)
             .send()
-            .map_err(|e| format!("telegram {method} request error: {}", self.redact(e)))?;
+            .map_err(|e| format_request_error(method, &self.token, "request error", e))?;
         self.parse_api_response(method, resp)
     }
 
@@ -640,7 +652,7 @@ impl LiveTelegramTransport {
             .post(self.method_url(method))
             .multipart(form)
             .send()
-            .map_err(|e| format!("telegram {method} multipart error: {}", self.redact(e)))?;
+            .map_err(|e| format_request_error(method, &self.token, "multipart error", e))?;
         self.parse_api_response(method, resp)
     }
 
@@ -1185,5 +1197,64 @@ impl TelegramTransport for LiveTelegramTransport {
 
     fn get_chat_administrators(&mut self, chat_id: i64) -> Result<Vec<TgChatMember>, String> {
         self.post_json("getChatAdministrators", &json!({ "chat_id": chat_id }))
+    }
+}
+
+#[cfg(test)]
+mod certainty_tests {
+    use super::*;
+    use std::io::Read;
+    use std::net::TcpListener;
+
+    #[test]
+    fn refused_and_dns_failures_are_not_sent_while_dropped_reply_is_uncertain() {
+        // 1. Connection refused (bind and drop listener immediately).
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let closed_addr = listener.local_addr().expect("addr");
+        drop(listener);
+        let mut refused_tx =
+            LiveTelegramTransport::new(format!("http://{closed_addr}"), "tok-secret").unwrap();
+        let err = refused_tx
+            .send_message(1, None, "hi", None, None, None)
+            .unwrap_err();
+        assert!(
+            err.starts_with(NOT_SENT_PREFIX),
+            "connection refused must be not-sent, got: {err}"
+        );
+        assert!(!err.contains("tok-secret"));
+
+        // 2. Failed DNS lookup (.invalid is reserved RFC 2606 NXDOMAIN).
+        let mut dns_tx =
+            LiveTelegramTransport::new("http://nonexistent.invalid", "tok-secret").unwrap();
+        let err = dns_tx
+            .send_message(1, None, "hi", None, None, None)
+            .unwrap_err();
+        assert!(
+            err.starts_with(NOT_SENT_PREFIX),
+            "DNS failure must be not-sent, got: {err}"
+        );
+        assert!(!err.contains("tok-secret"));
+
+        // 3. Server accepts request bytes and drops socket without replying (uncertain!).
+        let drop_listener = TcpListener::bind("127.0.0.1:0").expect("bind drop");
+        let drop_addr = drop_listener.local_addr().expect("addr");
+        let srv = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = drop_listener.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf);
+                drop(stream);
+            }
+        });
+        let mut drop_tx =
+            LiveTelegramTransport::new(format!("http://{drop_addr}"), "tok-secret").unwrap();
+        let err = drop_tx
+            .send_message(1, None, "hi", None, None, None)
+            .unwrap_err();
+        let _ = srv.join();
+        assert!(
+            !err.starts_with(NOT_SENT_PREFIX),
+            "dropped reply after sending must stay uncertain, got: {err}"
+        );
+        assert!(!err.contains("tok-secret"));
     }
 }
