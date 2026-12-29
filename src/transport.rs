@@ -608,7 +608,7 @@ impl LiveTelegramTransport {
     }
 
     fn method_url(&self, method: &str) -> String {
-        format!("{}/bot{}/{}", self.api_base, self.token, method)
+        method_url_for(&self.api_base, &self.token, method)
     }
 
     fn file_url(&self, file_path: &str) -> String {
@@ -617,12 +617,7 @@ impl LiveTelegramTransport {
     }
 
     fn redact(&self, msg: impl ToString) -> String {
-        let raw = msg.to_string();
-        if self.token.is_empty() {
-            raw
-        } else {
-            raw.replace(&self.token, "<REDACTED>")
-        }
+        redact_token(&self.token, msg)
     }
 
     fn post_json<T: DeserializeOwned>(&self, method: &str, body: &Value) -> Result<T, String> {
@@ -658,23 +653,7 @@ impl LiveTelegramTransport {
         let text = resp
             .text()
             .map_err(|e| format!("telegram {method} read body error: {}", self.redact(e)))?;
-        let parsed: TgApiResponse<T> = serde_json::from_str(&text)
-            .map_err(|e| format!("telegram {method} invalid JSON (HTTP {status}): {e}"))?;
-        if !parsed.ok {
-            let code = parsed.error_code.unwrap_or(status.as_u16().into());
-            let desc = parsed
-                .description
-                .unwrap_or_else(|| "unknown error".to_owned());
-            let retry = parsed
-                .parameters
-                .and_then(|p| p.retry_after)
-                .map(|n| format!(" [retry_after={n}]"))
-                .unwrap_or_default();
-            return Err(format!("telegram {method} error ({code}): {desc}{retry}"));
-        }
-        parsed
-            .result
-            .ok_or_else(|| format!("telegram {method} ok=true but missing result"))
+        parse_api_response_text(method, status, &text)
     }
 
     fn build_part(
@@ -689,6 +668,126 @@ impl LiveTelegramTransport {
                 .map_err(|e| format!("invalid mime_type '{mime}': {e}"))?;
         }
         Ok(part)
+    }
+}
+
+fn method_url_for(api_base: &str, token: &str, method: &str) -> String {
+    format!("{api_base}/bot{token}/{method}")
+}
+
+fn redact_token(token: &str, msg: impl ToString) -> String {
+    let raw = msg.to_string();
+    if token.is_empty() {
+        raw
+    } else {
+        raw.replace(token, "<REDACTED>")
+    }
+}
+
+fn parse_api_response_text<T: DeserializeOwned>(
+    method: &str,
+    status: reqwest::StatusCode,
+    text: &str,
+) -> Result<T, String> {
+    let parsed: TgApiResponse<T> = serde_json::from_str(text)
+        .map_err(|e| format!("telegram {method} invalid JSON (HTTP {status}): {e}"))?;
+    if !parsed.ok {
+        let code = parsed.error_code.unwrap_or(status.as_u16().into());
+        let desc = parsed
+            .description
+            .unwrap_or_else(|| "unknown error".to_owned());
+        let retry = parsed
+            .parameters
+            .and_then(|p| p.retry_after)
+            .map(|n| format!(" [retry_after={n}]"))
+            .unwrap_or_default();
+        return Err(format!("telegram {method} error ({code}): {desc}{retry}"));
+    }
+    parsed
+        .result
+        .ok_or_else(|| format!("telegram {method} ok=true but missing result"))
+}
+
+fn get_updates_body(offset: Option<i64>, timeout_secs: u64) -> Value {
+    let mut body = json!({
+        "timeout": timeout_secs,
+        "allowed_updates": [
+            "message",
+            "edited_message",
+            "channel_post",
+            "edited_channel_post",
+            "callback_query",
+            "message_reaction",
+            "message_reaction_count",
+            "poll_answer",
+            "my_chat_member"
+        ]
+    });
+    if let Some(off) = offset {
+        body["offset"] = json!(off);
+    }
+    body
+}
+
+/// Async Bot API polling client so waiting `getMe`/`getUpdates` calls can be dropped immediately
+/// on shutdown without waiting for the long-poll timeout.
+#[derive(Clone)]
+pub struct LiveTelegramPoller {
+    client: reqwest::Client,
+    api_base: String,
+    token: String,
+}
+
+impl LiveTelegramPoller {
+    /// Creates a [`LiveTelegramPoller`] targeting `api_base`.
+    pub fn new(api_base: impl Into<String>, token: impl Into<String>) -> Result<Self, String> {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(40))
+            .build()
+            .map_err(|e| format!("failed to build async HTTP client: {e}"))?;
+        let base = api_base.into().trim_end_matches('/').to_owned();
+        Ok(Self {
+            client,
+            api_base: base,
+            token: token.into().trim().to_owned(),
+        })
+    }
+
+    async fn post_json<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        body: &Value,
+    ) -> Result<T, String> {
+        let url = method_url_for(&self.api_base, &self.token, method);
+        let resp = self.client.post(url).json(body).send().await.map_err(|e| {
+            format!(
+                "telegram {method} request error: {}",
+                redact_token(&self.token, e)
+            )
+        })?;
+        let status = resp.status();
+        let text = resp.text().await.map_err(|e| {
+            format!(
+                "telegram {method} read body error: {}",
+                redact_token(&self.token, e)
+            )
+        })?;
+        parse_api_response_text(method, status, &text)
+    }
+
+    /// Fetches the bot identity (`getMe`).
+    pub async fn get_me(&self) -> Result<TgUser, String> {
+        self.post_json("getMe", &json!({})).await
+    }
+
+    /// Polls for inbound updates (`getUpdates`).
+    pub async fn get_updates(
+        &self,
+        offset: Option<i64>,
+        timeout_secs: u64,
+    ) -> Result<Vec<TgUpdate>, String> {
+        self.post_json("getUpdates", &get_updates_body(offset, timeout_secs))
+            .await
     }
 }
 
@@ -726,24 +825,7 @@ impl TelegramTransport for LiveTelegramTransport {
         offset: Option<i64>,
         timeout_secs: u64,
     ) -> Result<Vec<TgUpdate>, String> {
-        let mut body = json!({
-            "timeout": timeout_secs,
-            "allowed_updates": [
-                "message",
-                "edited_message",
-                "channel_post",
-                "edited_channel_post",
-                "callback_query",
-                "message_reaction",
-                "message_reaction_count",
-                "poll_answer",
-                "my_chat_member"
-            ]
-        });
-        if let Some(off) = offset {
-            body["offset"] = json!(off);
-        }
-        self.post_json("getUpdates", &body)
+        self.post_json("getUpdates", &get_updates_body(offset, timeout_secs))
     }
 
     fn send_chat_action(
