@@ -2966,3 +2966,322 @@ async fn get_updates_requests_all_required_allowed_updates() {
         );
     }
 }
+
+mod shutdown_regression {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write as _};
+    use std::process::{Child, Command, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    fn spawn_live(base: &str, temp: &tempfile::TempDir) -> Child {
+        Command::new(env!("CARGO_BIN_EXE_body-telegram"))
+            .args(["--api-base", base, "--token-env", "TG_TEST_TOKEN"])
+            .env("TG_TEST_TOKEN", "123:abc")
+            .env("MONOHARNESS_PLUGIN_CONFIG", temp.path().join("tg.toml"))
+            .env("MONOHARNESS_PLUGIN_STATE_DIR", temp.path().join("state"))
+            .env_remove("MONOHARNESS_BODY_STATE_DIR")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn body-telegram")
+    }
+
+    fn discover_line(id: i64) -> String {
+        serde_json::to_string(&Waist2Request::new(
+            Some(monoharness_body_sdk::RpcId::Int(id)),
+            Waist2Method::BodyDiscover,
+            BodyDiscoverParams {
+                headers: Waist2Headers::new(format!("d-{id}")),
+                body_id: None,
+            },
+        ))
+        .unwrap()
+    }
+
+    fn shutdown_line(id: i64) -> String {
+        serde_json::to_string(&Waist2Request::new(
+            Some(monoharness_body_sdk::RpcId::Int(id)),
+            Waist2Method::BodyShutdown,
+            monoharness_body_sdk::BodyShutdownParams {
+                headers: Waist2Headers::new(format!("s-{id}")),
+                body_id: BodyId::new("body-telegram"),
+                reason: Some("test stop".to_owned()),
+            },
+        ))
+        .unwrap()
+    }
+
+    fn spawn_stdout_reader(stdout: std::process::ChildStdout) -> mpsc::Receiver<Value> {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Ok(val) = serde_json::from_str::<Value>(&line) {
+                    let _ = tx.send(val);
+                }
+            }
+        });
+        rx
+    }
+
+    fn wait_for_response_id(rx: &mpsc::Receiver<Value>, id: i64, timeout: Duration) -> Value {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            assert!(!left.is_zero(), "timed out waiting for response id={id}");
+            let msg = rx
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("stdout closed before response id={id}"));
+            if msg["id"] == json!(id) {
+                return msg;
+            }
+        }
+    }
+
+    fn wait_exit_within(child: &mut Child, timeout: Duration) -> std::process::ExitStatus {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = child.try_wait().expect("try_wait") {
+                return status;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("body-telegram did not exit by itself within {timeout:?}");
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn percept_payload_contains(msg: &Value, needle: &str) -> bool {
+        if msg["method"] != "percept/emit" {
+            return false;
+        }
+        let payload = &msg["params"]["payload"];
+        if let Some(s) = payload.as_str() {
+            return s.contains(needle);
+        }
+        if let Some(arr) = payload.as_array() {
+            let bytes: Vec<u8> = arr
+                .iter()
+                .filter_map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+                .collect();
+            return String::from_utf8_lossy(&bytes).contains(needle);
+        }
+        false
+    }
+
+    fn wait_for_get_updates(seen: &SeenRequests, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(p, _)| p.ends_with("/getUpdates"))
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("fake telegram never saw /getUpdates within {timeout:?}");
+    }
+
+    fn run_held_get_updates_shutdown(close_stdin: bool) {
+        let (base, seen) = fake_telegram_with_body(|path, _, _| {
+            if path.ends_with("/getMe") {
+                Some((
+                    200,
+                    json!({ "ok": true, "result": { "id": 7, "is_bot": true, "first_name": "Bot", "username": "bot" } }).to_string(),
+                ))
+            } else {
+                // Held for 30 s inside fake_telegram_with_body.
+                None
+            }
+        });
+        let temp = tempfile::tempdir().unwrap();
+        let mut child = spawn_live(&base, &temp);
+        let mut stdin = child.stdin.take().unwrap();
+        let rx = spawn_stdout_reader(child.stdout.take().unwrap());
+
+        writeln!(stdin, "{}", discover_line(1)).unwrap();
+        stdin.flush().unwrap();
+        let disc = wait_for_response_id(&rx, 1, Duration::from_secs(5));
+        assert!(disc["error"].is_null(), "discover error: {disc}");
+
+        wait_for_get_updates(&seen, Duration::from_secs(5));
+
+        let stop_started = Instant::now();
+        writeln!(stdin, "{}", shutdown_line(2)).unwrap();
+        stdin.flush().unwrap();
+        let _kept_stdin = if close_stdin {
+            drop(stdin);
+            None
+        } else {
+            Some(stdin)
+        };
+
+        let resp = wait_for_response_id(&rx, 2, Duration::from_secs(1));
+        assert!(resp["error"].is_null(), "shutdown error: {resp}");
+        assert_eq!(resp["result"]["accepted"], json!(true));
+
+        let remaining = Duration::from_secs(1).saturating_sub(stop_started.elapsed());
+        let status = wait_exit_within(&mut child, remaining);
+        assert!(status.success(), "expected exit 0, got {status}");
+    }
+
+    #[test]
+    fn stops_within_1s_with_stdin_closed_while_get_updates_held() {
+        run_held_get_updates_shutdown(true);
+    }
+
+    #[test]
+    fn stops_within_1s_with_stdin_open_while_get_updates_held() {
+        run_held_get_updates_shutdown(false);
+    }
+
+    #[test]
+    fn message_before_shutdown_not_taken_is_handed_over_after_restart_once() {
+        let confirmed = Arc::new(AtomicBool::new(false));
+        let confirmed_bg = Arc::clone(&confirmed);
+        let offsets = Arc::new(Mutex::new(Vec::<Option<i64>>::new()));
+        let offsets_bg = Arc::clone(&offsets);
+
+        let (base, _seen) = fake_telegram_with_body(move |path, body, _| {
+            if path.ends_with("/getMe") {
+                return Some((
+                    200,
+                    json!({ "ok": true, "result": { "id": 7, "is_bot": true, "first_name": "Bot", "username": "bot" } }).to_string(),
+                ));
+            }
+            let asked: Value = serde_json::from_slice(body).unwrap_or_default();
+            let offset = asked["offset"].as_i64();
+            offsets_bg.lock().unwrap().push(offset);
+            if offset.is_some_and(|o| o > 42) {
+                confirmed_bg.store(true, Ordering::SeqCst);
+            }
+            if !confirmed_bg.load(Ordering::SeqCst) {
+                let alice = json!({ "id": 42, "is_bot": false, "first_name": "Alice" });
+                let result = json!([{
+                    "update_id": 42,
+                    "message": {
+                        "message_id": 10,
+                        "from": alice,
+                        "text": "hello before stop",
+                        "chat": { "id": 42, "type": "private", "first_name": "Alice" },
+                        "date": 4_000_000_000_i64,
+                    }
+                }]);
+                Some((200, json!({ "ok": true, "result": result }).to_string()))
+            } else {
+                std::thread::sleep(Duration::from_millis(50));
+                Some((200, json!({ "ok": true, "result": [] }).to_string()))
+            }
+        });
+
+        let temp = tempfile::tempdir().unwrap();
+
+        // Run 1: message arrives, is emitted, NOT accepted before body/shutdown + stdin close.
+        let mut child1 = spawn_live(&base, &temp);
+        let mut stdin1 = child1.stdin.take().unwrap();
+        let rx1 = spawn_stdout_reader(child1.stdout.take().unwrap());
+
+        writeln!(stdin1, "{}", discover_line(1)).unwrap();
+        stdin1.flush().unwrap();
+        let disc1 = wait_for_response_id(&rx1, 1, Duration::from_secs(5));
+        assert!(disc1["error"].is_null(), "discover 1 error: {disc1}");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut saw_first = false;
+        while Instant::now() < deadline {
+            if let Ok(msg) = rx1.recv_timeout(Duration::from_millis(100))
+                && percept_payload_contains(&msg, "hello before stop")
+            {
+                saw_first = true;
+                break;
+            }
+        }
+        assert!(saw_first, "run 1 did not emit 'hello before stop'");
+
+        // Shut down without replying to percept/emit.
+        let stop1 = Instant::now();
+        writeln!(stdin1, "{}", shutdown_line(2)).unwrap();
+        stdin1.flush().unwrap();
+        drop(stdin1);
+        let resp1 = wait_for_response_id(&rx1, 2, Duration::from_secs(1));
+        assert!(resp1["error"].is_null(), "shutdown 1 error: {resp1}");
+        let status1 = wait_exit_within(
+            &mut child1,
+            Duration::from_secs(1).saturating_sub(stop1.elapsed()),
+        );
+        assert!(status1.success(), "run 1 expected exit 0, got {status1}");
+        assert!(
+            !confirmed.load(Ordering::SeqCst),
+            "offset must not advance past unaccepted update 42; saw offsets {:?}",
+            *offsets.lock().unwrap()
+        );
+
+        // Run 2: restart; update 42 must be handed over again and, once accepted, exactly once.
+        let mut child2 = spawn_live(&base, &temp);
+        let mut stdin2 = child2.stdin.take().unwrap();
+        let rx2 = spawn_stdout_reader(child2.stdout.take().unwrap());
+
+        writeln!(stdin2, "{}", discover_line(1)).unwrap();
+        stdin2.flush().unwrap();
+        let disc2 = wait_for_response_id(&rx2, 1, Duration::from_secs(5));
+        assert!(disc2["error"].is_null(), "discover 2 error: {disc2}");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut replayed_id = None;
+        while Instant::now() < deadline {
+            if let Ok(msg) = rx2.recv_timeout(Duration::from_millis(100))
+                && percept_payload_contains(&msg, "hello before stop")
+            {
+                replayed_id = Some(msg["id"].clone());
+                break;
+            }
+        }
+        let replayed_id = replayed_id.expect("run 2 must replay 'hello before stop'");
+        let ack = json!({
+            "jsonrpc": "2.0",
+            "id": replayed_id,
+            "result": { "accepted": true },
+        });
+        writeln!(stdin2, "{ack}").unwrap();
+        stdin2.flush().unwrap();
+
+        let confirm_deadline = Instant::now() + Duration::from_secs(5);
+        while !confirmed.load(Ordering::SeqCst) && Instant::now() < confirm_deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            confirmed.load(Ordering::SeqCst),
+            "offset must advance past update 42 after gateway accepts it; saw offsets {:?}",
+            *offsets.lock().unwrap()
+        );
+
+        let dup_deadline = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < dup_deadline {
+            if let Ok(msg) = rx2.recv_timeout(Duration::from_millis(50)) {
+                assert_ne!(
+                    msg["method"], "percept/emit",
+                    "accepted message must not be handed over twice: {msg}"
+                );
+            }
+        }
+
+        let stop2 = Instant::now();
+        writeln!(stdin2, "{}", shutdown_line(2)).unwrap();
+        stdin2.flush().unwrap();
+        drop(stdin2);
+        let resp2 = wait_for_response_id(&rx2, 2, Duration::from_secs(1));
+        assert!(resp2["error"].is_null(), "shutdown 2 error: {resp2}");
+        let status2 = wait_exit_within(
+            &mut child2,
+            Duration::from_secs(1).saturating_sub(stop2.elapsed()),
+        );
+        assert!(status2.success(), "run 2 expected exit 0, got {status2}");
+    }
+}
