@@ -8,11 +8,11 @@ Create a bot with [@BotFather](https://t.me/BotFather), then give its token on t
 
 ## Build / test
 
-Needs [`mono-sdk`](https://github.com/AMQStudio/mono-sdk) in a folder next to this one:
+Needs [`mono-sdk`](https://github.com/ergatiks/mono-sdk) in a folder next to this one:
 
 ```sh
-git clone https://github.com/AMQStudio/mono-sdk
-git clone https://github.com/AMQStudio/mono-telegram
+git clone https://github.com/ergatiks/mono-sdk
+git clone https://github.com/ergatiks/mono-telegram
 cd mono-telegram
 cargo test
 cargo build --release   # produces body-telegram
